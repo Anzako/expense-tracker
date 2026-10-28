@@ -1,0 +1,368 @@
+# Projekt bazy danych Expense Tracker
+
+Data: 2026-10-28. Status: propozycja techniczna do implementacji etapami, oparta na [PRODUCT_SPEC.md](PRODUCT_SPEC.md). Dokument nie zmienia działającej bazy. Wymagania produktu są nadrzędne wobec proponowanych tu szczegółów; otwartych decyzji nie traktujemy jako zaakceptowanych reguł.
+
+## 1. Najważniejsze rozdzielenia
+
+1. **Konto nie jest uczestnikiem rozliczenia.** Uczestnik należy do grupy i może nie mieć konta. Członkostwo łączy konto z uczestnikiem oraz nadaje dostęp.
+2. **Autor nie jest płatnikiem ani odbiorcą produktu.** Przechowujemy te relacje osobno.
+3. **Skład grupy nie jest składem starego wydatku.** Wydatek ma utrwaloną listę uczestników.
+4. **Odczyt OCR nie jest zatwierdzonym wydatkiem.** Niepełne dane robocze mogą być przechowywane, ale nie wpływają na salda.
+5. **Podział produktu nie jest saldem.** Zapamiętujemy sposób podziału i jego wynik w groszach. Salda wyliczamy z zatwierdzonych danych i spłat.
+6. **Baza nie przechowuje samego zdjęcia.** Zawiera klucz prywatnego pliku i metadane. Początkowo plik jest na dysku, później może być w magazynie chmurowym.
+
+## 2. Diagram głównych relacji
+
+Diagram upraszcza relacje: szczegółowe klucze i tabele pomocnicze opisano dalej.
+
+```mermaid
+erDiagram
+    USERS ||--o{ AUTH_SESSIONS : posiada
+    USERS ||--o{ GROUP_MEMBERSHIPS : uzyskuje_dostep
+    GROUPS ||--o{ GROUP_PARTICIPANTS : zawiera
+    GROUPS ||--o{ GROUP_ROLES : definiuje
+    GROUP_ROLES ||--o{ GROUP_ROLE_PERMISSIONS : przyznaje
+    GROUP_ROLES ||--o{ GROUP_MEMBERSHIPS : nadaje_role
+    GROUP_PARTICIPANTS ||--o| GROUP_MEMBERSHIPS : opcjonalne_konto
+    GROUPS ||--o{ GROUP_INVITATIONS : zaprasza
+    GROUPS ||--o{ EXPENSES : zawiera
+    USERS ||--o{ EXPENSES : jest_autorem
+    GROUP_PARTICIPANTS ||--o{ EXPENSES : jest_platnikiem
+    EXPENSES ||--o{ EXPENSE_PARTICIPANTS : utrwala_sklad
+    GROUP_PARTICIPANTS ||--o{ EXPENSE_PARTICIPANTS : uczestniczy
+    EXPENSES ||--o{ RECEIPT_FILES : ma_zdjecia
+    RECEIPT_FILES ||--o{ OCR_RUNS : jest_odczytywany
+    EXPENSES ||--o{ RECEIPT_ITEMS : ma_pozycje
+    CATEGORIES o|--o{ RECEIPT_ITEMS : klasyfikuje
+    RECEIPT_ITEMS ||--o{ ITEM_SHARES : dzieli_koszt
+    EXPENSE_PARTICIPANTS ||--o{ ITEM_SHARES : ponosi_koszt
+    EXPENSE_PARTICIPANTS ||--o| EQUAL_SHARES : ma_udzial_rownolegly
+    EXPENSES ||--o{ EXPENSE_DISCOUNTS : ma_rabat_ogolny
+    EXPENSE_DISCOUNTS ||--o{ DISCOUNT_SHARES : rozdziela_rabat
+    EXPENSE_PARTICIPANTS ||--o{ DISCOUNT_SHARES : korzysta
+    GROUPS ||--o{ SETTLEMENTS : rejestruje_splaty
+    EXPENSES ||--o{ EXPENSE_REVISIONS : ma_historie
+```
+
+## 3. Konwencje i typy
+
+| Dane | Typ / zasada |
+| --- | --- |
+| Identyfikatory głównych obiektów | PostgreSQL `UUID`, generowane na serwerze. UUID nie jest zabezpieczeniem dostępu. |
+| Kwoty | `BIGINT`, całkowite grosze; nazwy kończą się `_minor`. `12,34 zł` to `1234`. |
+| Waluta | `VARCHAR(3)` z `CHECK (currency = 'PLN')`. |
+| Ilości | `NUMERIC(12,3)` i Python `Decimal`; dla sztuk wymagana liczba całkowita. Nie używamy `float`. |
+| Czas zdarzeń | `TIMESTAMPTZ`; API zwraca znaczniki ze strefą, prezentacja według czasu użytkownika. |
+| Dzień zakupu / spłaty | `DATE`, bez sztucznego dopisywania godziny ze zdjęcia. |
+| Statusy i tryby | `TEXT` + nazwane `CHECK` dla zamkniętego zbioru wartości. |
+| Dane surowego odczytu | `JSONB`, tylko w roboczych wynikach OCR; nie jako główny model rozliczeń. |
+| Pola wymagane dopiero przy zatwierdzeniu | `NULL` dozwolone w szkicu, obowiązek sprawdzany przy zatwierdzaniu. Brak nie staje się zerem. |
+| Edycja z kilku telefonów | `version INTEGER NOT NULL DEFAULT 1`, porównywany z wersją przesłaną przez klienta. |
+
+Limity akceptowanych kwot ustalimy w walidacji API. Nie wykorzystujemy całego zakresu `BIGINT` w JavaScript: API musi gwarantować bezpieczne liczby całkowite albo przesyłać duże kwoty jako tekst. Do obliczeń po stronie serwera używamy `int` i `Decimal`.
+
+## 4. Konta i dostęp
+
+### `users` — konta
+
+| Pole | Znaczenie |
+| --- | --- |
+| `id` PK | Identyfikator konta. |
+| `username`, `username_key` UNIQUE | Nazwa do zapraszania i jej znormalizowana postać do wyszukiwania/logowania. Politykę dozwolonych znaków ustalimy przed implementacją. |
+| `display_name` | Nazwa wyświetlana, np. Gabi; nie jest unikalnym identyfikatorem. |
+| `password_hash` | Hash hasła wraz z informacją o algorytmie; nigdy hasło jawne. |
+| `is_active` | Możliwość zablokowania logowania bez zrywania historii finansowej. |
+| `created_at`, `updated_at` | Czas utworzenia i zmiany. |
+
+E-mail i odzyskiwanie hasła nie są jeszcze ustalone. Nie dodajemy wymogu e-maila jako ukrytego warunku pierwszej wersji.
+
+### `auth_sessions` — sesje logowania
+
+`id`, `user_id` FK, `token_hash` UNIQUE, `created_at`, `expires_at`, `revoked_at`.
+
+Propozycja: losowy token sesji w bezpiecznym ciasteczku; w bazie wyłącznie jego hash. Sesje można wygaszać i odwoływać. HTTPS, atrybuty ciasteczek i ochrona żądań zmieniających dane muszą zostać wdrożone razem z logowaniem. Nie zapisujemy tokenów w logach.
+
+## 5. Grupy i uczestnicy
+
+### `groups` — grupa stała lub wyjazdowa
+
+`id`, `name`, `kind` (`home`, `trip`, `other`), `created_by_user_id` FK, `currency` = `PLN`, `created_at`, `updated_at`, opcjonalne `archived_at`, `version`.
+
+`kind` opisuje zastosowanie, nie zmienia algorytmu rozliczeń. Pole archiwizacji przewiduje późniejsze zamknięcie grupy; warunki zamykania pozostają otwarte.
+
+### `group_participants` — osoby uwzględniane finansowo
+
+`id`, `group_id` FK, `display_name`, `created_by_user_id` FK, `created_at`, opcjonalne `retired_at`.
+
+- Rekord istnieje również dla osoby bez konta.
+- Nie wymuszamy unikalności samego imienia: dwie osoby mogą nazywać się tak samo.
+- Nazwa nie służy do automatycznego łączenia tożsamości.
+- Referencje w wydatkach i spłatach wskazują ten rekord, a nie bezpośrednio `users`.
+- `UNIQUE (group_id, id)` pozwala tworzyć klucze obce sprawdzające zgodność grupy.
+- Wycofanie uczestnika nie usuwa jego dawnych wydatków. Warunki ponownego udziału wymagają doprecyzowania.
+
+### `group_memberships` — kto może wejść do grupy
+
+`id`, `group_id`, `user_id` FK, `participant_id`, `role_id`, `status` (`active`, `left`, `revoked`), `joined_at`, opcjonalne `ended_at`.
+
+Ograniczenia:
+
+- `UNIQUE (group_id, user_id)` — jedno członkostwo konta w grupie, reaktywowane zamiast mnożenia rekordów.
+- `UNIQUE (participant_id)` — uczestnik nie jest równocześnie powiązany z kilkoma kontami.
+- `(group_id, participant_id)` FK do uczestników; `(group_id, role_id)` FK do ról.
+- Dostęp wymaga aktywnego członkostwa i aktywnego konta.
+
+Brak członkostwa dla uczestnika oznacza osobę ręcznie dodaną bez dostępu. Powiązanie z kontem odbywa się jawnie w procesie zaakceptowania zaproszenia; nie przepina historycznego uczestnika na podstawie podobieństwa nazw. Szczegóły akceptacji są propozycją, wymagają potwierdzenia.
+
+### `group_roles` i `group_role_permissions` — dostosowywane uprawnienia
+
+- `group_roles`: `id`, `group_id`, `name`, `is_owner`, `created_at`; `UNIQUE (group_id, id)` oraz `UNIQUE (group_id, name)`.
+- `group_role_permissions`: `role_id` FK, `permission_code`; PK `(role_id, permission_code)`.
+
+Proponowane role startowe: właściciel, zarządzający, uczestnik. Proponowane kody: `expense.create`, `expense.edit_any`, `expense.assign_any`, `expense.void_any`, `member.invite`, `member.manage`, `role.manage`, `receipt.view`, `settlement.create`, `settlement.edit_any`.
+
+Własny wydatek autor edytuje na podstawie uzgodnionej reguły, ale nadal musi mieć dostęp do grupy. Prawo edycji przypisań w cudzym wydatku jest oddzielone od prawa edycji jego kwot. Zestawy uprawnień i ich wartości domyślne nie są jeszcze uzgodnione. Serwis musi chronić przed usunięciem ostatniego właściciela oraz samodzielnym nadaniem sobie praw.
+
+### `group_invitations` — zaproszenia po nazwie
+
+`id`, `group_id`, `invited_user_id` FK, `invited_by_user_id` FK, opcjonalne `participant_id`, `role_id`, `status` (`pending`, `accepted`, `declined`, `cancelled`, `expired`), `created_at`, `expires_at`, `responded_at`.
+
+Nazwa służy do znalezienia konta, ale zaproszenie wskazuje już stabilne `user_id`. Częściowy indeks unikalny `(group_id, invited_user_id) WHERE status = 'pending'` zapobiega duplikatom. Opcjonalny uczestnik i rola muszą należeć do tej samej grupy. Przyjęcie zaproszenia i utworzenie członkostwa następują w jednej transakcji, z ponownym sprawdzeniem adresata i aktualnego stanu.
+
+## 6. Wydatek i jego uczestnicy
+
+### `expenses` — wspólny zapis ręcznego wydatku lub paragonu
+
+| Pole | Znaczenie |
+| --- | --- |
+| `id`, `group_id` | Identyfikator i grupa. `UNIQUE (group_id, id)`. |
+| `created_by_user_id` | Niezmienny autor. |
+| `payer_participant_id` | Jeden płatnik, przy tworzeniu domyślnie uczestnik autora. W szkicu może być nieustalony. |
+| `title`, `merchant_name` | Opis oraz opcjonalna nazwa sklepu. |
+| `purchase_date` | Dzień zakupu; może być brakujący w odczycie. |
+| `currency` | Wyłącznie `PLN`. |
+| `total_minor` | Potwierdzona suma do zapłaty; `NULL` w niepełnym szkicu, dodatnia przy zatwierdzeniu. |
+| `split_mode` | `equal` lub `items`. |
+| `status` | `draft`, `confirmed`, `voided`. |
+| `confirmed_by_user_id`, `confirmed_at` | Kto i kiedy zaakceptował wydatek/odczyt. |
+| `created_at`, `updated_at`, `version` | Czas i kontrola współbieżności. |
+| `voided_at`, `voided_by_user_id` | Propozycja anulowania zamiast usuwania historii. Uprawnienia wymagają uzgodnienia. |
+| `client_request_id` | UUID żądania utworzenia, unikalny z autorem, aby ponowienie wysyłania z telefonu nie tworzyło drugiego wydatku. |
+
+Płatnik musi być uczestnikiem tej samej grupy: FK `(group_id, payer_participant_id)` do `group_participants (group_id, id)`. Nie musi ponosić kosztu żadnego produktu, dlatego nie wymagamy, aby był na liście osób dzielących wydatek.
+
+`CHECK` wymaga przy `confirmed` niepustego tytułu, daty, płatnika, dodatniej sumy i informacji o potwierdzeniu. Status `voided` zachowuje ostatnie dane i przestaje wpływać na salda. Szkic nie może przypadkowo trafić do zapytań sald.
+
+### `expense_participants` — utrwalony skład wydatku
+
+PK `(expense_id, participant_id)`, `group_id`, `allocation_order`, opcjonalne `name_snapshot`.
+
+- FK `(group_id, expense_id)` do wydatku, `(group_id, participant_id)` do uczestnika.
+- `UNIQUE (expense_id, allocation_order)` — utrwalony porządek do rozdziału groszy; wybór konkretnej polityki wymaga decyzji.
+- Lista jest kopiowana przy tworzeniu, nie wyliczana ponownie z aktualnego członkostwa przy odczycie.
+- `name_snapshot` może zachować nazwę z momentu potwierdzenia. Zmiana nazwy nie zmienia tożsamości osoby ani należności.
+- Przy ręcznym wydatku `equal` finalny podział jest wyliczany z tej listy i sumy oraz utrwalany w `equal_shares`. Przy paragonie `items` podstawą są udziały pozycji i rabatów.
+
+### `equal_shares` — wynik podziału prostego wydatku
+
+PK/FK `(expense_id, participant_id)` do `expense_participants`, `amount_minor >= 0`.
+
+Używane wyłącznie dla wydatku `split_mode = 'equal'`. Serwer oblicza i zapisuje dokładne grosze przy potwierdzeniu. Ich suma musi równać się sumie wydatku. Pozwala to zachować wynik także po późniejszej zmianie implementacji algorytmu reszt. Dla `items` nie tworzymy tych wierszy — jego źródłem są `item_shares` i `discount_shares`. Serwis egzekwuje rozłączność metod oraz atomowo usuwa poprzedni podział przy jawnej zmianie trybu. Przy równej kwocie bez pozycji nie stosujemy jednocześnie rabatów produktowych ani osobnego rabatu od już końcowej sumy; szczegółowy paragon korzysta z `items`.
+
+## 7. Zdjęcia i OCR
+
+### `receipt_files` — prywatne pliki
+
+`id`, `group_id`, `expense_id`, `uploaded_by_user_id`, `storage_key` UNIQUE, `mime_type`, `size_bytes`, `sha256`, `created_at`, `status` (`pending`, `ready`, `failed`, `deleted`).
+
+- Zdjęcie należy do szkicu wydatku od momentu przesłania. Jeden paragon może mieć kilka zdjęć.
+- `storage_key` jest wygenerowanym kluczem, nie ścieżką przekazaną przez użytkownika ani publicznym URL-em.
+- FK `(group_id, expense_id)` zapewnia zgodność grupy. Endpoint pobrania zawsze sprawdza dostęp i docelowe prawo do zdjęć.
+- Format i rozmiar są sprawdzane po zawartości pliku. Hash służy do wykrycia możliwego duplikatu; nie jest globalnie unikalny, bo ponowne zdjęcie nie dowodzi tego samego wydatku.
+- Zapis pliku i bazy nie stanowią jednej transakcji: status oraz procedura porządkowania plików obsługują przerwanie przesyłania i osierocone dane.
+- Przyszła zmiana dysku na prywatny magazyn chmurowy nie wymaga zmiany identyfikatorów paragonów.
+
+### `ocr_runs` — próby lokalnego odczytu
+
+`id`, `receipt_file_id` FK, `status` (`queued`, `running`, `succeeded`, `failed`), `engine`, `engine_version`, `started_at`, `finished_at`, `result_json`, `error_code`.
+
+Wynik zawiera odczytane teksty, pozycje, wartości i opcjonalne pewności rozpoznania. Brakujące pola pozostają brakujące. JSON zapisuje kwoty jako tekst lub całkowite grosze, a ilości dziesiętne jako tekst — bez obliczeń `float`. Dane surowe są prywatne i nie trafiają do logów. Kolejna próba tworzy nowy rekord; nie nadpisuje automatycznie poprawek użytkownika ani zatwierdzonego wydatku. Przy zadaniach w tle potrzebne będą ograniczone ponowienia i odzyskiwanie przerwanych zadań; wybór kolejki jest osobnym zadaniem.
+
+## 8. Produkty, kategorie i podziały
+
+### `categories`
+
+`id`, `name` UNIQUE, `is_active`, `sort_order`. W pierwszej propozycji wspólny słownik aplikacji. Własne kategorie grup nie są jeszcze wymaganiem.
+
+### `receipt_items` — poprawione pozycje paragonu
+
+| Pole | Znaczenie |
+| --- | --- |
+| `id`, `expense_id` | Identyfikator i rodzic; `UNIQUE (expense_id, id)`. |
+| `position` | Kolejność na paragonie; `UNIQUE (expense_id, position)`. |
+| `name` | Poprawiona nazwa produktu. |
+| `quantity`, `unit` | Dokładna ilość i jednostka (`piece`, `kg`, `g`, `l`, `ml`, `other`). Brak jednostki w OCR nie jest automatycznie sztuką. |
+| `unit_price_minor` | Opcjonalna cena jednostkowa w groszach. Nie jest podstawą podziału, jeżeli odczytano poprawną kwotę pozycji. |
+| `subtotal_minor` | Opcjonalna kwota przed rabatem pozycji. |
+| `line_discount_minor` | Opcjonalna kwota rabatu na pozycję. |
+| `total_minor` | Kwota pozycji po jej rabatach, przed rabatem ogólnym; to podstawowa kwota do podziału. |
+| `suggested_category_id`, `category_id` | Propozycja i wybrana kategoria. Ręczna poprawka nie jest zastępowana ponownym OCR. |
+| `category_source` | `rule` lub `manual`, opcjonalnie brak. |
+| `split_method` | `default_equal`, `selected_equal`, `quantity`. |
+
+Jeżeli znane są wszystkie trzy kwoty pozycji, sprawdzamy `subtotal_minor - line_discount_minor = total_minor`. Jeśli paragon podaje tylko cenę po rabacie, nie zgadujemy kwoty przed rabatem i nie odejmujemy tego rabatu ponownie. Cena jednostkowa razy ilość może wymagać zaokrąglenia z `Decimal` według jawnej reguły paragonu; różnica wymaga sprawdzenia, nie cichej korekty.
+
+Szkic dopuszcza niepełne pola. Zatwierdzona pozycja wymaga co najmniej nazwy, nieujemnej kwoty i poprawnego trybu podziału. `quantity` jest wymagana dla trybu ilościowego. Rozróżniamy potwierdzone zero od brakującej kwoty. Szczegółowe jednostki i kategorie nieznane pozostają do ustalenia.
+
+### `item_shares` — kto ponosi koszt produktu
+
+`expense_id`, `item_id`, `participant_id`, `assigned_quantity` (opcjonalny dodatni `INTEGER`), `amount_minor` (nieujemny `BIGINT`), `selection_source` (`explicit`, `default`). PK `(item_id, participant_id)`.
+
+- FK `(expense_id, item_id)` do pozycji i `(expense_id, participant_id)` do uczestników wydatku. Nie da się podpiąć udziału do osoby z innego wydatku.
+- `default_equal`: serwer tworzy wynik dla utrwalonej listy uczestników; nie pozostawia pustej listy do późniejszego dynamicznego przeliczenia.
+- `selected_equal`: wybrane osoby dzielą koszt równo; `assigned_quantity` jest puste.
+- `quantity`: przypisania są całkowitą liczbą sztuk, a kwoty dzielimy z wartości całej pozycji według ilości. Ten tryb nie jest dostępny dla produktów ważonych.
+- `amount_minor` jest wynikiem serwera, nie zaufaną kwotą od klienta. Suma udziałów pozycji musi być równa jej `total_minor`.
+- Propozycja dla niekompletnego podziału sztuk: pozostawić szkic i wymagać poprawienia przed potwierdzeniem. Nie wdrażamy tej reguły bez uzgodnienia z użytkownikiem.
+
+### `expense_discounts` i `discount_shares` — rabaty ogólne
+
+- `expense_discounts`: `id`, `expense_id`, `label`, `amount_minor > 0`, `split_method` (`equal`, `proportional`), `position`; `UNIQUE (expense_id, id)`.
+- `discount_shares`: `expense_id`, `discount_id`, `participant_id`, `amount_minor >= 0`; PK `(discount_id, participant_id)`, z FK do rabatu oraz uczestnika tego samego wydatku.
+
+Rabat produktu jest już uwzględniony w `receipt_items.total_minor`. Rabaty ogólne są odejmowane dopiero na poziomie paragonu:
+
+```text
+suma kwot pozycji po rabatach produktowych − suma rabatów ogólnych
+    = expenses.total_minor
+
+koszt osoby = suma jej item_shares.amount_minor
+             − suma jej discount_shares.amount_minor
+```
+
+Każdy rabat ma dokładnie rozdzieloną pełną kwotę. Nie sumujemy jednocześnie tych kwot i drugiego niezależnego „ostatecznego udziału”, bo tworzyłoby to dwa źródła prawdy. Proponujemy blokować ujemny koszt osoby przed zatwierdzeniem; sposób rozdziału nadmiernego rabatu równego wymaga uzgodnienia. Opłaty dodatkowe i zwroty dostaną osobny projekt zamiast ukrywania ich jako rabatów lub fałszywych produktów.
+
+## 9. Spłaty i salda
+
+### `settlements`
+
+`id`, `group_id`, `from_participant_id`, `to_participant_id`, `amount_minor > 0`, `currency` = `PLN`, `paid_on`, `created_by_user_id`, `created_at`, `updated_at`, `version`, opcjonalne `voided_at`, `voided_by_user_id`, `client_request_id`.
+
+- Płatnik i odbiorca spłaty należą do tej samej grupy; złożone FK do uczestników.
+- `CHECK (from_participant_id <> to_participant_id)`.
+- Wpis jest rejestracją rzeczywistej spłaty, bez oczekiwania na potwierdzenie odbiorcy.
+- Częściowa spłata to zwykły wpis na mniejszą kwotę. Nie wymaga przypisania do pojedynczego paragonu, ponieważ rozliczamy saldo grupy.
+- Unikalność `(created_by_user_id, client_request_id)` chroni przed duplikatem przy ponowieniu żądania.
+- Nadpłaty i uprawnienia do rejestrowania cudzych spłat pozostają otwartą decyzją.
+
+### Saldo jest wyliczane, nie ręcznie edytowane
+
+Nie tworzymy na początek tabeli `balances` ze zmienianym licznikiem. Dla uczestnika danej grupy:
+
+```text
+saldo = zapłacone za zatwierdzone wydatki
+        − przypisane koszty zatwierdzonych wydatków
+        + wysłane spłaty
+        − otrzymane spłaty
+```
+
+Saldo dodatnie: osoba ma dostać zwrot. Saldo ujemne: ma dopłacić. Suma sald grupy musi wynosić zero. Uwzględniamy wyłącznie `confirmed` oraz nieanulowane spłaty. Tryb `equal` odczytuje zapisane `equal_shares`; tryb `items` sumuje udziały produktów i odejmuje udziały rabatów. Listę kosztów można przedstawić wspólnym widokiem SQL z rozłącznymi gałęziami według trybu, bez zapisywania drugiego niezależnego salda.
+
+Przykład: Ty płacisz 100 zł, koszty dzielicie po 50 zł z Gabi. Twoje saldo to +50 zł, Gabi −50 zł. Gabi rejestruje zwrot 20 zł: Twoje saldo wynosi +30 zł, Gabi −30 zł.
+
+Propozycje uproszczonych przelewów wyliczamy z aktualnych sald. Nie zapisujemy ich jako rzeczywistych spłat i nie obiecujemy matematycznie minimalnej liczby przelewów bez wybranego algorytmu.
+
+## 10. Potwierdzanie, historia i równoczesna edycja
+
+### Proponowana transakcja potwierdzenia
+
+1. Sprawdź aktywne konto, członkostwo i wymagane uprawnienia.
+2. Zablokuj rekord wydatku (`SELECT ... FOR UPDATE`) i porównaj `version` z wersją klienta. Konflikt oznacza konieczność odświeżenia danych, nie nadpisanie cudzej zmiany.
+3. Sprawdź, czy płatnik, uczestnicy i wszystkie przypisania należą do właściwej grupy/wydatku.
+4. Sprawdź kompletność danych, ilości, kwoty i rabaty; oblicz udziały dokładnie w groszach.
+5. Sprawdź zgodność sum pozycji, udziałów, rabatów i kosztów osób z końcową sumą.
+6. Zapisz wynik i jawne potwierdzenie użytkownika, zwiększ wersję i zatwierdź transakcję.
+
+Utworzenie grupy z właścicielem, przyjęcie zaproszenia oraz edycja finansowa również muszą być atomowe. Operacje wpływające na właścicieli wymagają blokady grupy, aby dwa równoległe żądania nie pozbawiły jej ostatniego właściciela.
+
+### `expense_revisions` — proponowana historia zatwierdzonych zmian
+
+`id`, `expense_id`, `version`, `changed_by_user_id`, `created_at`, `change_kind`, `snapshot_json`; `UNIQUE (expense_id, version)`.
+
+To prywatny, ograniczony schematem snapshot poprawionych danych i udziałów po zatwierdzeniu/edycji/anulowaniu, bez surowego OCR, tokenów i pliku zdjęcia. Kwoty zapisane są jako całkowite grosze. Aktualne tabele relacyjne pozostają źródłem sald; historii nie doliczamy drugi raz. Nie jest to log aplikacji. Wprowadzenie historii i jej dostępność są propozycją techniczną, nie dotychczas zatwierdzoną funkcją. Analogiczną historię spłat należy zaprojektować, zanim pozwolimy na ich edytowanie.
+
+## 11. Co sprawdza baza, a co serwisy
+
+**W bazie:** klucze główne/obce, zgodność rodziców przez złożone FK, unikalność nazw kont i członkostw, brak spłaty samemu sobie, nieujemne kwoty pozycji/udziałów, dodatnie spłaty, waluta, dozwolone statusy, warunkowa kompletność rekordu wydatku.
+
+**W serwisach w jednej transakcji:** członkostwo i role, kompletność pozycji zależna od statusu rodzica, suma udziałów, suma ilości sztuk, zgodność sum całego paragonu, dzielenie groszy i rabatów, ochrona ostatniego właściciela, przejścia statusów, konflikt wersji.
+
+Zwykłe `CHECK` PostgreSQL nie zapewnia reguł sumujących inne wiersze/tabele. Nie opisujemy `CHECK (sum(udziałów) = suma)` jako wykonalnego ograniczenia. Jeśli później potrzebna będzie ochrona także przed bezpośrednimi zapisami SQL, rozważymy odroczone constraint triggers. Pierwsza implementacja ma jeden autoryzowany kanał zapisu: serwisy backendu.
+
+## 12. Indeksy i usuwanie danych
+
+Poza indeksami PK/UNIQUE potrzebujemy przede wszystkim:
+
+- `group_memberships (user_id, status, group_id)` — lista dostępnych grup.
+- `group_participants (group_id)` i `group_roles (group_id)`.
+- `group_invitations (invited_user_id, status)`.
+- `expenses (group_id, status, purchase_date DESC, id)` — lista wydatków i raporty.
+- `expenses (group_id, payer_participant_id)`.
+- `receipt_items (expense_id)` i indeksów FK kategorii.
+- `item_shares (expense_id, participant_id)`.
+- `receipt_files (expense_id)`; `ocr_runs (receipt_file_id, started_at DESC)`.
+- `settlements (group_id, paid_on, id)` oraz FK płatnika i odbiorcy.
+- `auth_sessions (user_id)` i indeksu daty wygaśnięcia do porządkowania.
+
+Nie dodajemy indeksu na każde pole. FK po stronie dziecka wymagają świadomego dobrania indeksów — sam PostgreSQL nie tworzy ich automatycznie dla wszystkich referencji.
+
+Referencje finansowe do kont, grup i uczestników: `ON DELETE RESTRICT` lub równoważne zachowanie `NO ACTION`. Nie kaskadujemy usunięcia konta na historię wydatków. Członkostwo można wyłączyć bez usuwania uczestnika. Zależne wiersze roboczego szkicu mogą mieć `CASCADE`, ale uprawniona operacja usunięcia musi wcześniej sprawdzić status. Docelowe anonimizowanie kont, retencja zdjęć i usuwanie historii wymagają osobnych zasad.
+
+## 13. Migracje istniejącego projektu
+
+Nie zmieniamy już zastosowanej migracji `c47dca04048e`. Nie usuwamy bazy ani wolumenu.
+
+1. **Grupy i tożsamość:** utwórz konta; migracją zmień nazwę `households` na `groups`, zachowując UUID, nazwy i czas utworzenia. Dodaj typ grupy (`home` dla istniejących gospodarstw), walutę i pozostałe pola. Przemianuj ograniczenia. Dodaj uczestników, role, członkostwa i sesje.
+2. **Własność starych grup:** nowy autor/właściciel nie może zostać wymyślony w migracji. Najpierw dopuszczalne puste pole, potem jawne przypisanie istniejących grup do wskazanego konta i członkostwa, a dopiero następnie wymagane `NOT NULL`. Jeżeli baza jest pusta, należy to sprawdzić, nie zakładać. Zmiana modelu `Household` na `Group` i API idzie razem z migracją; nie zmieniamy nazwy kolumny wyłącznie w kodzie.
+3. **Zaproszenia:** dołóż zaproszenia i jawne łączenie kont z uczestnikami.
+4. **Szkice i pliki:** wydatki, uczestnicy wydatków, zdjęcia i próby OCR.
+5. **Podział:** kategorie, pozycje, udziały i rabaty oraz serwis potwierdzania.
+6. **Rozliczenia:** spłaty, zapytania sald, propozycje przelewów i uzgodniona historia zmian.
+
+Przed każdą migracją na używanej bazie robimy backup. Testujemy przejście od obecnej rewizji na tymczasowej bazie PostgreSQL, zachowanie istniejącego rekordu grupy i poprawność ograniczeń. Nie wykonujemy testowych `downgrade` na bazie z rzeczywistymi danymi.
+
+## 14. Plan testów akceptacyjnych
+
+- Konto bez członkostwa nie odczyta grupy, wydatku, zdjęcia ani OCR nawet po podaniu prawidłowego UUID.
+- Nie da się użyć uczestnika z innej grupy ani przypisać udziału do innego wydatku.
+- Ręczny uczestnik bez konta może być płatnikiem i mieć udziały, ale nie może się zalogować.
+- Dodanie członka grupy nie zmienia wcześniejszych udziałów; jawna edycja konkretnego wydatku może je zmienić.
+- Paragon 100 zł podzielony na trzy osoby daje dokładnie 100 zł łącznie, z jawnym rozdziałem grosza.
+- Sześć sztuk za 30 zł w proporcji 3/2/1 daje 15/10/5 zł; produkt ważony nie pozwala na przypisania ilościowe.
+- Rabat produktowy i ogólny nie są odliczane dwukrotnie; brak kwoty nie jest zerem.
+- Niepełny odczyt i szkic nie wpływają na saldo; zatwierdzenie wymaga działania użytkownika.
+- Zmiana zatwierdzonego paragonu wpływa na saldo raz, a nie dodaje drugiego wydatku.
+- Spłata częściowa zmniejsza zadłużenie, a suma sald grupy wynosi zero.
+- Ponowienie żądania po utracie połączenia nie tworzy kolejnej spłaty ani wydatku.
+- Dwie edycje tej samej wersji kończą się jednym zapisem i jednym konfliktem.
+- Migracja zachowuje istniejące gospodarstwo oraz jego identyfikator.
+
+## 15. Decyzje przed implementacją poszczególnych etapów
+
+Nie musimy rozstrzygać wszystkiego przed utworzeniem kont i grup. Przed uruchomieniem odpowiedniej funkcji trzeba ustalić:
+
+1. Sposób logowania (propozycja: nazwa i hasło), politykę nazw oraz akceptację zaproszeń/łączenie uczestników.
+2. Domyślne role i prawa do cudzych przypisań, zdjęć, anulowania i spłat.
+3. Pełność podziału sztuk, zasady rabatu ogólnego i regułę rozdzielania groszy.
+4. Opłaty dodatkowe, zwroty, nadpłaty, opuszczanie grup oraz historię zmian.
+5. Listę kategorii, limity plików i zasady przechowywania szkiców/zdjęć.
+
+## 16. Późniejsza chmura
+
+Ten sam schemat może działać na lokalnym i hostowanym PostgreSQL. Aplikacje telefonów nadal korzystają wyłącznie z API. Przy przenosinach przenosimy bazę i prywatne pliki, ustawiamy konfigurację połączeń, uruchamiamy migracje oraz backupy. Jedna wspólna baza jest źródłem danych; ten projekt nie implementuje synchronizacji wielu baz ani trybu offline. Wydatków finansowych nie rozstrzygamy automatycznie zasadą „ostatni zapis wygrywa”.
+
+## Źródła techniczne
+
+- [PostgreSQL 18 — constraints](https://www.postgresql.org/docs/18/ddl-constraints.html): CHECK, klucze obce, unikalność i ograniczenia obejmujące wiele wierszy.
+- [PostgreSQL 18 — typy liczbowe](https://www.postgresql.org/docs/18/datatype-numeric.html): liczby całkowite i dokładne NUMERIC.
+- [PostgreSQL 18 — blokady](https://www.postgresql.org/docs/18/explicit-locking.html): blokowanie wierszy przy współbieżnej aktualizacji.
