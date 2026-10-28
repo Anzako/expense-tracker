@@ -2,6 +2,7 @@ from logging.config import fileConfig
 
 from alembic import context
 
+from expense_tracker import models  # noqa: F401
 from expense_tracker.config import Settings
 from expense_tracker.database import Base, create_database_engine
 

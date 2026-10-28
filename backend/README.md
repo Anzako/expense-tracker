@@ -1,90 +1,173 @@
 # Expense Tracker — backend
 
-Backend aplikacji do zarządzania wspólnymi wydatkami domowymi, napisany w Pythonie z użyciem FastAPI.
+Backend wspólnych wydatków domowych: FastAPI, SQLAlchemy i PostgreSQL. Dostępne są `/health`, dokumentacja API, połączenie z bazą i migracja tabeli `households`. Konta, obsługa wydatków i frontend nie są jeszcze gotowe.
 
-## Aktualny stan
+## Pierwsze uruchomienie na nowym komputerze
 
-Dostępne są endpoint kontrolny `GET /health`, automatyczna dokumentacja API i test odpowiedzi endpointu. Baza danych, konta użytkowników oraz obsługa wydatków nie są jeszcze zaimplementowane.
+Instrukcja dla Windows i PowerShell. W poleceniach dostosuj katalog repozytorium do swojego komputera.
 
-## Wymagania
+### 1. Narzędzia
 
-- Zainstalowany `uv` i dostęp do internetu podczas pierwszej instalacji zależności.
-- Python 3.13 wskazany w `.python-version` (uv może pobrać go automatycznie).
+Zainstaluj:
 
-Na obecnym etapie PostgreSQL i Docker nie są wymagane.
+- Git — pobieranie i aktualizacja kodu.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) — zarządzanie Pythonem i zależnościami.
+- [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) z kontenerami Linux i Docker Compose. Wykonaj wymagane przez instalator kroki WSL 2 i ewentualny restart Windows.
+- Opcjonalnie VS Code do edycji plików.
 
-## Przygotowanie środowiska
-
-W PowerShell przejdź do folderu backendu:
-
-```powershell
-cd C:\repos\expense-tracker\backend
-uv sync --locked
-```
-
-Jeśli repozytorium znajduje się w innym miejscu, dostosuj ścieżkę. Polecenie tworzy lokalne środowisko `.venv` i instaluje zależności aplikacji oraz narzędzia deweloperskie zgodnie z `uv.lock`. Nie trzeba ręcznie aktywować środowiska — poniższe polecenia korzystają z `uv run`.
-
-Wszystkie kolejne polecenia wykonuj z folderu `backend`.
-
-## Uruchomienie API
+Nie trzeba osobno instalować PostgreSQL ani klienta `psql` w Windows. Python może zostać pobrany przez uv. Uruchom Docker Desktop, poczekaj na start silnika i w nowym terminalu sprawdź:
 
 ```powershell
-uv run --locked uvicorn expense_tracker.main:app --reload
+git --version
+uv --version
+docker version
+docker compose version
+docker run --rm hello-world
 ```
 
-Serwer działa pod adresem <http://127.0.0.1:8000>. Opcja `--reload` automatycznie przeładowuje aplikację po zmianach kodu i służy do pracy lokalnej.
+`docker version` powinno pokazać sekcje `Client` i `Server`; ostatnie polecenie — `Hello from Docker!`.
 
-- Stan API: <http://127.0.0.1:8000/health>
-- Interaktywna dokumentacja Swagger UI: <http://127.0.0.1:8000/docs>
-- Specyfikacja OpenAPI: <http://127.0.0.1:8000/openapi.json>
+### 2. Pobranie kodu
 
-Endpoint `/health` powinien zwrócić kod HTTP `200` i odpowiedź:
-
-```json
-{"status": "ok"}
-```
-
-Zatrzymanie serwera: `Ctrl+C` w oknie terminala, w którym został uruchomiony.
-
-## Testy i kontrola kodu
-
-Uruchomienie testów:
+Z katalogu, w którym chcesz przechowywać projekt:
 
 ```powershell
-uv run --locked pytest -q
+git clone https://github.com/Anzako/expense-tracker.git
+cd expense-tracker
 ```
 
-Obecnie dostępny jest jeden test sprawdzający kod odpowiedzi i zawartość `/health`.
+Jeżeli repozytorium już istnieje, przejdź do niego, sprawdź `git status`, zapisz własne zmiany i wykonaj `git pull --ff-only`. W razie braku dostępu zaloguj Git do konta z uprawnieniami do repozytorium.
 
-Sprawdzenie jakości kodu i formatowania bez zmiany plików:
+### 3. Lokalny plik .env
+
+Z głównego katalogu projektu, obok `compose.yaml`, wykonaj **tylko jeśli `.env` jeszcze nie istnieje**:
 
 ```powershell
-uv run --locked ruff check .
-uv run --locked ruff format --check .
+Copy-Item .env.example .env
 ```
 
-Poprawienie formatowania, jeśli kontrola wykaże różnice:
+Otwórz `.env` w edytorze i uzupełnij `POSTGRES_PASSWORD` własnym, niepustym hasłem. Na początek użyj długiego hasła z liter i cyfr. Prawdziwe hasło przechowuj wyłącznie lokalnie; nie wpisuj go do `.env.example`, kodu ani `alembic.ini`.
+
+`.env` jest ignorowany przez Git. Aplikacja i Compose używają tego samego pliku w głównym katalogu. Ustawienia domyślne:
+
+| Ustawienie | Wartość |
+| --- | --- |
+| Host | `127.0.0.1` |
+| Port | `5432` |
+| Baza i użytkownik | `expense_tracker` |
+| Obraz PostgreSQL | `postgres:18` |
+
+Tag `18` wskazuje wersję główną; dokładna wersja poprawkowa zależy od pobranego obrazu. Port bazy jest dostępny tylko lokalnie.
+
+### 4. PostgreSQL w Dockerze
+
+Z głównego katalogu projektu:
 
 ```powershell
-uv run --locked ruff format .
+docker compose config --quiet
+docker compose up -d
+docker compose ps
+docker compose exec db pg_isready -U expense_tracker -d expense_tracker
 ```
 
-Po poprawkach ponownie uruchom testy i obie kontrole Ruff.
+Pierwsze polecenie sprawdza konfigurację bez wypisywania hasła; brak komunikatu oznacza sukces. Usługa `db` powinna mieć status `Up`, a sprawdzenie gotowości zwrócić `accepting connections`. Pierwsza inicjalizacja może potrwać kilka sekund — jeśli baza nie jest gotowa, odczekaj i ponów ostatnie polecenie.
 
-## Struktura
+Dane są przechowywane w nazwanym wolumenie Docker, niezależnie od kontenera.
 
-```text
-backend/
-├── .python-version             # Wersja Pythona dla uv
-├── pyproject.toml              # Konfiguracja projektu i zależności
-├── uv.lock                     # Zablokowane wersje zależności
-├── src/expense_tracker/
-│   ├── __init__.py
-│   └── main.py                 # Aplikacja FastAPI i endpoint /health
-└── tests/
-    └── test_health.py          # Test endpointu /health
+### 5. Środowisko Pythona
+
+```powershell
+cd backend
+uv sync --locked --python 3.14
 ```
 
-## Kolejny etap
+Polecenie tworzy `.venv` i odtwarza zależności z `uv.lock`, w tym narzędzia testowe. Nie kopiuj `.venv` z innego komputera i nie odtwarzaj zależności przez `uv add`.
 
-Uruchomienie PostgreSQL w Docker Compose, dodanie połączenia przez SQLAlchemy i przygotowanie migracji Alembic. Zasady architektury, bezpieczeństwa i pracy z kwotami znajdują się w [AGENTS.md](../AGENTS.md).
+Projekt dopuszcza Python `>=3.13`, a `.python-version` wskazuje `3.13`. Dotychczasowe sprawdzenia wykonywano na Pythonie 3.14.2, dlatego ta instrukcja jawnie używa `--python 3.14`. Zachowaj spójny wybór interpretera we wszystkich poleceniach uv; jego zmiana może odtworzyć `.venv`. Nie trzeba aktywować środowiska przy używaniu `uv run`.
+
+### 6. Istniejące migracje
+
+Z katalogu `backend`:
+
+```powershell
+uv run --locked --python 3.14 alembic upgrade head
+uv run --locked --python 3.14 alembic current
+uv run --locked --python 3.14 alembic check
+```
+
+`upgrade head` tworzy lub aktualizuje strukturę bazy według migracji pobranych z Git. `current` powinno wskazywać najnowszą rewizję z `(head)`, a `check` — `No new upgrade operations detected.`
+
+Na nowym komputerze **nie wykonuj `alembic init` ani `alembic revision --autogenerate`**. Używaj istniejących migracji; nowe generuje się dopiero przy zmianach modeli i przegląda przed zastosowaniem.
+
+### 7. Uruchomienie API
+
+Z katalogu `backend`:
+
+```powershell
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --reload
+```
+
+Oczekiwany komunikat: `Application startup complete.` Aplikacja sprawdza połączenie z bazą przy starcie, więc PostgreSQL musi działać.
+
+- API: <http://127.0.0.1:8000/health> — oczekiwane `{"status":"ok"}`.
+- Dokumentacja Swagger UI: <http://127.0.0.1:8000/docs>.
+- OpenAPI: <http://127.0.0.1:8000/openapi.json>.
+
+`/health` sprawdza samo API; nie odpytuje bazy przy każdym żądaniu. `--reload` służy do pracy lokalnej. Zatrzymanie API: `Ctrl+C`.
+
+### 8. Testy i jakość kodu
+
+W drugim terminalu, z katalogu `backend`:
+
+```powershell
+uv run --locked --python 3.14 pytest -q
+uv run --locked --python 3.14 ruff check .
+uv run --locked --python 3.14 ruff format --check .
+```
+
+Testy konfiguracji i cyklu życia API używają fikcyjnych danych i atrap połączenia; nie wymagają działającej bazy. Nie zastępują sprawdzenia migracji na PostgreSQL. Może pojawić się znane ostrzeżenie Starlette dotyczące `httpx` w `TestClient`.
+
+## Kolejne uruchomienia i aktualizacje
+
+Uruchom Docker Desktop. Z głównego katalogu projektu, po sprawdzeniu i zapisaniu własnych zmian:
+
+```powershell
+git pull --ff-only
+docker compose up -d
+cd backend
+uv sync --locked --python 3.14
+uv run --locked --python 3.14 alembic upgrade head
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --reload
+```
+
+Przed zmianą struktury bazy zatrzymaj działające API. Gdy baza dopiero się inicjalizuje, sprawdź jej gotowość jak w kroku 4 przed wykonaniem migracji.
+
+Po pracy zatrzymaj API przez `Ctrl+C`, a z głównego katalogu projektu:
+
+```powershell
+docker compose stop
+```
+
+Dane pozostają w wolumenie. Również `docker compose down` domyślnie zachowuje nazwany wolumen. **`docker compose down -v` usuwa wolumen wraz z lokalnymi danymi bazy.**
+
+## Praca na kilku komputerach
+
+- Git przenosi kod, `compose.yaml`, `.env.example`, `uv.lock` i migracje. Zmiany muszą być zapisane przez commit i wysłane przez push.
+- Każdy komputer ma własne `.env`, `.venv`, kontenery i dane bazy. Konto Docker nie synchronizuje tych danych.
+- Migracje odtwarzają strukturę, nie rekordy. Dane przenosi się kopią i odtworzeniem bazy albo korzysta z osobno skonfigurowanej wspólnej bazy sieciowej.
+- Zmiana głównej wersji PostgreSQL przy istniejącym wolumenie wymaga zaplanowanej aktualizacji lub przeniesienia danych; nie wystarczy podmienić tagu obrazu.
+
+## Typowe problemy
+
+- **Brak `Server` w `docker version`** — uruchom Docker Desktop i poczekaj na silnik Linux.
+- **Port `5432` zajęty** — sprawdź inny PostgreSQL lub kontener. Jeśli zmieniasz port hosta w `compose.yaml`, ustaw odpowiadający mu `POSTGRES_PORT` w `.env` dla aplikacji i Alembica.
+- **Brak hasła** — sprawdź lokalizację `.env` w głównym katalogu i niepuste `POSTGRES_PASSWORD`.
+- **Błąd logowania po edycji `.env`** — hasło obrazu jest ustawiane przy inicjalizacji pustej bazy. Edycja pliku nie zmienia hasła w już istniejącej bazie. Przywróć zgodne ustawienie lub świadomie zmień hasło w PostgreSQL. Nie usuwaj wolumenu, jeśli zawiera potrzebne dane.
+- **Odmowa połączenia** — sprawdź `docker compose ps` i `pg_isready`; samo `Up` nie gwarantuje gotowości bazy.
+- **Brak `alembic.ini`** — wykonuj polecenia Alembica z katalogu `backend`.
+
+Zasady architektury, autoryzacji i pracy z kwotami: [AGENTS.md](../AGENTS.md).
+
+
+## Przeglądanie bazy danych
+ - docker compose exec db psql -U expense_tracker -d expense_tracker -otwiera terminal bazy danych
