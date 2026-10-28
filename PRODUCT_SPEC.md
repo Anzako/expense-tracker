@@ -1,0 +1,194 @@
+# Expense Tracker — specyfikacja działania
+
+Data ustaleń: 2026-10-28. Dokument zapisuje uzgodnioną logikę produktu i stanowi punkt odniesienia dla projektowania bazy, API, interfejsu oraz testów. Opisuje wymagania, a nie deklarację, że funkcje są już zaimplementowane. Zmiany wymagań aktualizujemy w tym pliku.
+
+## 1. Cel i pierwsza użyteczna wersja
+
+Aplikacja służy do dzielenia wydatków ze znajomymi podczas wyjazdów oraz w stałych grupach, np. wspólnym domu. Różne osoby płacą za różne zakupy, a aplikacja wylicza, kto komu i ile powinien zwrócić.
+
+Priorytetem jest baza danych i lokalny odczyt paragonów, aby użytkownik mógł fotografować paragony telefonem, poprawiać odczyt, przypisywać produkty do osób i korzystać z zapisanych rozliczeń. Nie ograniczamy pierwszej wersji do pojedynczego konta: każdy rzeczywisty użytkownik ma własne konto i może korzystać z grupy ze swojego telefonu. Nadal można dodawać uczestników bez konta.
+
+Dotychczasowy frontend jest demonstracją z danymi w pamięci przeglądarki. Nie traktujemy go jako implementacji opisanej tutaj logiki. Istniejąca tabela `households` jest punktem wyjścia; docelowy model grup musi obejmować także wyjazdy i więcej niż dwie osoby.
+
+## 2. Środowisko i dostęp z telefonu
+
+- Pierwsza wersja działa lokalnie, bez płatnych usług OCR/AI.
+- Backend, PostgreSQL, przechowywanie zdjęć i odczyt paragonów działają na komputerze użytkownika.
+- Interfejs jest responsywną aplikacją przeglądarkową, dostępną z telefonu.
+- Telefon i komputer znajdują się w tej samej sieci Wi-Fi. Komputer musi być włączony, a usługi uruchomione.
+- Użytkownik może zrobić zdjęcie przy dodawaniu paragonu lub wybrać istniejące zdjęcie, zależnie od możliwości przeglądarki telefonu.
+- Pierwszy zakres nie obejmuje publicznego hostingu ani dostępu spoza tej sieci. Wspólne Wi-Fi nie zastępuje logowania ani autoryzacji.
+- Zdjęcia nie są wysyłane do zewnętrznych usług OCR/AI. Wybór lokalnego silnika i sposób uruchamiania pozostają zadaniem technicznym.
+
+## 3. Grupy, konta i uczestnicy
+
+### Grupy
+
+- Obsługujemy grupy na określoną okazję, np. wyjazd, i grupy stałe, np. dom.
+- Grupa ma własnych uczestników, wydatki, salda i spłaty.
+- Nie zakładamy ograniczenia do dwóch osób.
+
+### Osoby z kontem
+
+- Każdy użytkownik ma własne konto.
+- Początkowe zapraszanie znajomych odbywa się poprzez nazwę użytkownika.
+- Linki zaproszeń i kody QR są możliwym późniejszym rozszerzeniem.
+- Dokładny przebieg akceptacji zaproszenia i zasady wyszukiwania nazw wymagają doprecyzowania.
+
+### Uczestnicy bez konta
+
+- Można ręcznie dodać nazwanego uczestnika bez konta.
+- Taka osoba może występować w podziale kosztów i rozliczeniach, dzięki czemu grupa nie musi w całości posiadać kont.
+- Samo dopisanie nazwy nie tworzy konta i nie udziela dostępu do aplikacji.
+- Łączenie ręcznego uczestnika z później utworzonym kontem wymaga osobnego zaprojektowania; nie łączymy osób automatycznie wyłącznie po nazwie.
+
+## 4. Autor, płatnik i osoby ponoszące koszt
+
+Te pojęcia są rozdzielone:
+
+| Pojęcie | Znaczenie |
+| --- | --- |
+| Autor | Konto osoby dodającej paragon lub wydatek. |
+| Płatnik | Osoba, która faktycznie wyłożyła pieniądze za zakup. |
+| Uczestnik wydatku | Osoba uwzględniona w konkretnym wydatku. |
+| Osoba ponosząca koszt | Osoba, której przypisano część kosztu produktu lub całego wydatku. |
+
+Paragon pozostaje powiązany z autorem. Domyślnym płatnikiem jest autor, ale można wskazać inną osobę. Pierwsza wersja zakłada jednego płatnika paragonu; podział płatności między kilku płatników nie został zamówiony na ten etap.
+
+Przykład: autor płaci 100 zł za zakupy, w tym produkt za 30 zł wyłącznie dla Gabi. Autor jest płatnikiem, a Gabi ponosi koszt tego produktu i powinna zwrócić mu 30 zł, z uwzględnieniem pozostałych wydatków i spłat grupy.
+
+## 5. Uczestnicy konkretnego wydatku
+
+- Każdy wydatek ma własną listę uczestników, domyślnie skopiowaną z grupy.
+- Nieprzypisane produkty dzielimy między uczestników tego wydatku, a nie dynamicznie między aktualnych członków grupy.
+- Dodanie osoby do grupy nie zmienia istniejących podziałów ani sald wynikających ze starych wydatków.
+- Nową osobę można świadomie uwzględnić w starym wydatku poprzez edycję listy uczestników i podziału. Dopiero taka zmiana przelicza rozliczenie.
+
+## 6. Dodawanie i odczytywanie paragonu
+
+Docelowy przebieg:
+
+1. Użytkownik wybiera grupę i dodaje zdjęcie z telefonu.
+2. Lokalny OCR odczytuje dane widoczne na paragonie: pozycje, ilości i jednostki, ceny/kwoty pozycji, rabaty oraz sumę, o ile potrafi je rozpoznać.
+3. Aplikacja proponuje kategorie poszczególnych produktów.
+4. Użytkownik ogląda zdjęcie i wynik odczytu, poprawia błędy oraz uzupełnia brakujące informacje.
+5. Wybiera płatnika i uczestników wydatku.
+6. W tabeli produktów ręcznie przypisuje osoby lub ilości. Aplikacja nie zgaduje, dla kogo kupiono produkt.
+7. Aplikacja pokazuje podział, rabaty i końcowe udziały osób oraz weryfikuje zgodność sum.
+8. Użytkownik potwierdza zapis wydatku. Dopiero zatwierdzony wydatek wpływa na salda.
+
+Wynik OCR jest propozycją do sprawdzenia. Nigdy nie zapisujemy go automatycznie jako zatwierdzonego wydatku i nie uzupełniamy po cichu nieodczytanych danych wymyślonymi wartościami. Niepełny lub niespójny odczyt wymaga poprawienia; sposób przechowywania szkicu i zdjęcia przed zatwierdzeniem zostanie ustalony technicznie. Potwierdzenie użytkownika jest wymagane dla zapisu wyniku jako wydatku.
+
+Potrzebne jest także ręczne dodawanie i poprawianie wydatków oraz produktów — zdjęcie nie jest warunkiem skorzystania z podziału kosztów.
+
+## 7. Podział kosztów
+
+### Bez rozpisywania produktów
+
+Można podzielić cały wydatek równo pomiędzy wybrane osoby.
+
+### Według produktów
+
+- Interfejs przedstawia tabelę pozycji paragonu z możliwością wskazania jednej lub kilku osób ponoszących koszt każdej pozycji.
+- Wskazanie jednej osoby przypisuje jej cały koszt produktu.
+- Wskazanie kilku osób pozwala podzielić produkt równo między nie.
+- Nieprzypisana pozycja jest dzielona równo między wszystkich uczestników danego wydatku. To domyślna reguła podziału, nie automatyczne rozpoznawanie konsumentów.
+- Uprawniony uczestnik grupy może ręcznie wykonać przypisania; patrz sekcja uprawnień i otwartych decyzji.
+
+### Według ilości
+
+- Dla produktów liczonych w sztukach można przypisać różnym osobom konkretne ilości.
+- Przykład: 6 napojów za 30 zł — autor bierze 3, Gabi 2, Bartek 1; ich koszty wynoszą odpowiednio 15 zł, 10 zł i 5 zł.
+- Trzeba walidować, aby przypisania nie przekraczały ilości pozycji i nie powodowały zgubienia części jej kosztu. Zachowanie częściowo przypisanej ilości wymaga decyzji opisanej poniżej.
+- Produkty ważone, np. 0,750 kg jabłek, dzielimy wyłącznie równo między wybrane osoby. Nie przypisujemy poszczególnym osobom ułamków masy. Ilość ułamkowa nadal może być potrzebna do opisania i sprawdzenia pozycji paragonu.
+- Podział według procentów oraz dowolnych ręcznych kwot nie został uzgodniony jako wymaganie pierwszej wersji.
+
+## 8. Kategorie produktów
+
+- Kategorię ma produkt, a nie wyłącznie cały paragon.
+- Aplikacja proponuje kategorię automatycznie, z możliwością jej późniejszej ręcznej zmiany.
+- Na jednym paragonie mogą być produkty z różnych kategorii, np. żywność, chemia domowa i alkohol.
+- Rozwiązanie działa lokalnie; początkowym podejściem jest poprawialny słownik i reguły rozpoznawania produktów. Nie oznacza to gwarancji rozpoznania każdej nazwy.
+- Lista kategorii, zachowanie dla nierozpoznanej kategorii i zapamiętywanie poprawek użytkownika wymagają doprecyzowania.
+
+## 9. Rabaty i zgodność sum
+
+- Rabat przypisany do konkretnego produktu zmniejsza koszt ponoszony przez osoby, którym przypisano ten produkt.
+- Rabat na cały paragon może być dzielony równo albo proporcjonalnie. Użytkownik chce mieć obie możliwości.
+- Dokładna podstawa proporcji, grono odbiorców rabatu ogólnego i domyślna metoda wymagają doprecyzowania przed implementacją.
+- Nie pomijamy rabatów ani nie naliczamy ich podwójnie, gdy kwota pozycji jest już po rabacie.
+- Weryfikujemy zgodność pozycji, rabatów i sumy paragonu. Nie ukrywamy różnic przez automatyczne dopisywanie brakujących pozycji.
+- Reguły dla napiwków, dostawy, opłat serwisowych, kaucji i zwrotów nie zostały jeszcze ustalone.
+
+## 10. Salda, uproszczone rozliczenia i spłaty
+
+- Pierwsza wersja obsługuje wyłącznie PLN.
+- Koszt przypisany osobie i kwota faktycznie przez nią zapłacona są odrębne i wpływają na saldo.
+- Aplikacja dopuszcza uproszczenie przelewów między uczestnikami grupy z zachowaniem ich sald netto.
+- Przykład: Gabi jest winna Bartkowi 50 zł, a Bartek autorowi 50 zł. Można zaproponować przelew 50 zł od Gabi do autora.
+- Można rejestrować częściowe spłaty.
+- W pierwszej wersji nie ma etapu potwierdzania spłaty przez odbiorcę.
+- Nie uzgodniono integracji płatniczej. Zakres zakłada ewidencję spłat, nie automatyczne wykonywanie przelewów.
+- Uprawnienia do wpisywania, poprawiania i usuwania spłat oraz zasady nadpłaty wymagają doprecyzowania.
+
+## 11. Widoczność i uprawnienia
+
+- Każdy członek grupy widzi wszystkie wydatki grupy.
+- Autor wydatku może go edytować.
+- Administrator lub osoba zarządzająca grupą również może edytować wydatki.
+- Ma istnieć możliwość dostosowywania uprawnień.
+- Użytkownik wskazał także, że ręczne przypisanie produktów może wykonywać on lub inna osoba z grupy. Dokładny zakres: edycja wyłącznie przypisań kontra całego cudzego wydatku — wymaga doprecyzowania. Nie przyjmujemy automatycznie, że każdy może zmieniać wszystko.
+- Zasady usuwania wydatków, dostępu do samych zdjęć i historii zmian wymagają decyzji. Widoczność wydatków nie rozstrzyga automatycznie widoczności oryginalnych zdjęć.
+- Przynależność do grupy i uprawnienia są zawsze sprawdzane na serwerze. Sam identyfikator grupy od klienta nie stanowi dowodu dostępu.
+- Osoba bez konta jest uczestnikiem rozliczenia, ale nie ma własnego zalogowanego dostępu.
+
+## 12. Poprawność finansowa i bezpieczeństwo
+
+Obowiązują zasady [AGENTS.md](AGENTS.md), w szczególności:
+
+- Kwoty zapisujemy jako całkowite grosze. Nie używamy `float` do obliczeń pieniężnych.
+- Ilości ważone wymagają dokładnej reprezentacji, jeśli są wykorzystywane przy sprawdzaniu ceny; nie dzielimy ich między osoby według masy.
+- Suma udziałów musi być dokładnie równa kosztowi do rozdzielenia. Rozdział reszt groszowych ma być deterministyczny i widoczny w podglądzie. Konkretny porządek przydziału reszt nie jest jeszcze wybrany.
+- Edycja zatwierdzonego wydatku musi aktualizować odpowiadające mu udziały i salda spójnie, bez podwójnego naliczania.
+- Zmiany schematu bazy wykonujemy migracjami Alembic. Logika biznesowa trafia do serwisów, a schematy API są oddzielone od modeli bazy.
+- Walidujemy przesyłane pliki i ograniczamy dostęp do paragonów. Formaty, rozmiary i retencję ustalimy podczas implementacji przesyłania zdjęć.
+- Nie logujemy treści paragonów, haseł ani tokenów. Sekrety i zdjęcia nie trafiają do Git.
+- Testujemy logikę podziałów, sum i rabatów oraz autoryzację dostępu do grup i plików.
+
+## 13. Kierunek modelu danych i kolejność prac
+
+Poniższe elementy są zakresem projektowania, nie gotowym schematem tabel:
+
+- konta użytkowników;
+- grupy, członkostwa, role i zaproszenia;
+- uczestnicy rozliczeń, również bez konta;
+- wydatki/paragony: autor, płatnik, grupa, uczestnicy i status potwierdzenia;
+- pliki zdjęć oraz roboczy wynik odczytu;
+- pozycje paragonu, kategorie i rabaty;
+- udziały kosztów i przypisane ilości;
+- zarejestrowane spłaty;
+- wyliczane salda i propozycje uproszczonych rozliczeń.
+
+Kolejność realizacji:
+
+1. Doprecyzowanie reguł blokujących model danych, projekt bazy i migracje.
+2. Konta, logowanie, grupy i sprawdzanie dostępu — pierwsza użyteczna wersja ma obsługiwać osobne konta.
+3. Bezpieczne dodawanie zdjęć z telefonu w lokalnej sieci i szkic paragonu.
+4. Lokalny OCR i proponowanie kategorii, sprawdzone na rzeczywistych paragonach.
+5. Korekta odczytu, tabela podziału, zatwierdzanie i trwały zapis.
+6. Salda, uproszczone rozliczenia i częściowe spłaty.
+
+## 14. Decyzje pozostałe do uzgodnienia
+
+Nie traktować poniższych kwestii jako już ustalonego zachowania:
+
+1. Akceptacja zaproszeń, unikalność/wyszukiwanie nazw i późniejsze łączenie ręcznego uczestnika z kontem.
+2. Uprawnienia do zmiany przypisań cudzych wydatków, usuwania, spłat i oglądania zdjęć; szczegóły konfigurowania ról.
+3. Podział częściowo przypisanej ilości sztuk i ewentualne mieszanie metod w jednej pozycji.
+4. Domyślna metoda i dokładne reguły rabatu na cały paragon.
+5. Obsługa niespójnej sumy, opłat dodatkowych, kaucji, zwrotów i nadpłat.
+6. Lista kategorii oraz zachowanie dla produktów nierozpoznanych.
+7. Dokładny algorytm reszt groszowych i propozycji przelewów.
+8. Zachowanie przy opuszczeniu grupy z nierozliczonym saldem i zamykaniu wyjazdu.
+9. Dostępność szkiców dla innych członków, przechowywanie/retencja zdjęć i historia zmian.
+10. Wydatki między dwiema osobami poza grupą — dotychczas potwierdzono grupy, nie osobny tryb bez grup.
