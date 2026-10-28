@@ -1,0 +1,739 @@
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { formatMoney, parseAmount } from "./money";
+
+const categories = [
+  { name: "Zakupy spożywcze", color: "#236c56", icon: "bag" },
+  { name: "Dom i rachunki", color: "#a5ba9d", icon: "home" },
+  { name: "Transport", color: "#dfa66c", icon: "car" },
+  { name: "Przyjemności", color: "#b7aed1", icon: "cup" },
+  { name: "Pozostałe", color: "#9baeb6", icon: "dots" },
+] as const;
+type Category = (typeof categories)[number]["name"];
+type Expense = {
+  id: string;
+  title: string;
+  amount: number;
+  category: Category;
+  date: string;
+  payer: "Ja" | "Druga osoba";
+};
+const today = new Date();
+const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+const currentMonth = localDate.slice(0, 7);
+const sample: Expense[] = [
+  {
+    id: "1",
+    title: "Zakupy na cały tydzień",
+    amount: 24890,
+    category: "Zakupy spożywcze",
+    date: `${currentMonth}-01`,
+    payer: "Ja",
+  },
+  {
+    id: "2",
+    title: "Czynsz i opłaty",
+    amount: 185000,
+    category: "Dom i rachunki",
+    date: `${currentMonth}-01`,
+    payer: "Druga osoba",
+  },
+  {
+    id: "3",
+    title: "Bilety komunikacji",
+    amount: 11000,
+    category: "Transport",
+    date: `${currentMonth}-01`,
+    payer: "Ja",
+  },
+  {
+    id: "4",
+    title: "Kawa i coś słodkiego",
+    amount: 4250,
+    category: "Przyjemności",
+    date: localDate,
+    payer: "Druga osoba",
+  },
+  {
+    id: "5",
+    title: "Świeże warzywa i owoce",
+    amount: 6740,
+    category: "Zakupy spożywcze",
+    date: localDate,
+    payer: "Ja",
+  },
+  {
+    id: "6",
+    title: "Internet",
+    amount: 6900,
+    category: "Dom i rachunki",
+    date: `${currentMonth}-01`,
+    payer: "Ja",
+  },
+  {
+    id: "7",
+    title: "Wieczór w kinie",
+    amount: 7800,
+    category: "Przyjemności",
+    date: `${currentMonth}-01`,
+    payer: "Druga osoba",
+  },
+];
+
+function Icon({ name, size = 20 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    home: (
+      <>
+        <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z" />
+        <path d="M9 21v-8h6v8" />
+      </>
+    ),
+    grid: (
+      <>
+        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </>
+    ),
+    list: (
+      <>
+        <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+      </>
+    ),
+    bag: (
+      <>
+        <path d="M4 7h16l1 14H3L4 7Z" />
+        <path d="M8 8V6a4 4 0 0 1 8 0v2" />
+      </>
+    ),
+    car: (
+      <>
+        <path d="m5 6-3 7v6h3v-3h14v3h3v-6l-3-7ZM3 12h18M6 13v2m12-2v2" />
+      </>
+    ),
+    cup: (
+      <>
+        <path d="M3 8h13v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4ZM16 9h2a3 3 0 0 1 0 6h-2M6 2v2m5-2v2" />
+      </>
+    ),
+    dots: (
+      <>
+        <circle cx="5" cy="12" r="1" />
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="19" cy="12" r="1" />
+      </>
+    ),
+    plus: <path d="M12 5v14M5 12h14" />,
+    arrow: <path d="m9 5 7 7-7 7" />,
+    search: (
+      <>
+        <circle cx="10" cy="10" r="6" />
+        <path d="m15 15 6 6" />
+      </>
+    ),
+    close: <path d="m6 6 12 12M6 18 18 6" />,
+    wallet: (
+      <>
+        <rect x="3" y="5" width="18" height="15" rx="3" />
+        <path d="M16 11h5v5h-5a2 2 0 0 1 0-5ZM3 8V5a2 2 0 0 1 2-2h12" />
+      </>
+    ),
+    people: (
+      <>
+        <circle cx="9" cy="7" r="3" />
+        <path d="M3 21v-3a6 6 0 0 1 12 0v3M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2" />
+      </>
+    ),
+    leaf: (
+      <>
+        <path d="M20 3C8 2 2 8 5 15s15 4 15-12ZM5 20l10-11" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name] ?? paths.dots}
+    </svg>
+  );
+}
+
+function ExpenseForm({
+  onClose,
+  onSave,
+}: {
+  onClose: () => void;
+  onSave: (expense: Expense) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    try {
+      const title = String(data.get("title")).trim();
+      if (!title) throw new Error("Podaj nazwę wydatku.");
+      const date = String(data.get("date"));
+      if (!date || date > localDate)
+        throw new Error("Wybierz datę nie późniejszą niż dzisiaj.");
+      const amount = parseAmount(String(data.get("amount")));
+      onSave({
+        id: crypto.randomUUID(),
+        title,
+        amount,
+        date,
+        category: String(data.get("category")) as Category,
+        payer: String(data.get("payer")) as Expense["payer"],
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sprawdź dane wydatku.");
+    }
+  }
+  return (
+    <dialog ref={ref} onCancel={onClose} aria-labelledby="form-title">
+      <div className="dialog-heading">
+        <div>
+          <span className="eyebrow">MAŁY KROK, WIĘCEJ PORZĄDKU</span>
+          <h2 id="form-title">Dodaj wydatek</h2>
+        </div>
+        <button
+          className="icon-button"
+          onClick={onClose}
+          aria-label="Zamknij formularz"
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+      <p className="muted">
+        Wersja demo — wpis pozostanie do odświeżenia strony.
+      </p>
+      <form onSubmit={submit}>
+        <label>
+          Nazwa wydatku
+          <input
+            name="title"
+            placeholder="np. Zakupy na kolację"
+            maxLength={100}
+            required
+            autoFocus
+          />
+        </label>
+        <div className="form-row">
+          <label>
+            Kwota (zł)
+            <input
+              name="amount"
+              inputMode="decimal"
+              placeholder="0,00"
+              required
+            />
+          </label>
+          <label>
+            Data
+            <input
+              name="date"
+              type="date"
+              defaultValue={localDate}
+              max={localDate}
+              required
+            />
+          </label>
+        </div>
+        <label>
+          Kategoria
+          <select name="category">
+            {categories.map((c) => (
+              <option key={c.name}>{c.name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Kto zapłacił?
+          <select name="payer">
+            <option>Ja</option>
+            <option>Druga osoba</option>
+          </select>
+        </label>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="form-actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Anuluj
+          </button>
+          <button className="primary" type="submit">
+            Dodaj do wersji demo <Icon name="plus" size={17} />
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+export default function App() {
+  const [expenses, setExpenses] = useState<Expense[]>(sample);
+  const [page, setPage] = useState<"overview" | "expenses">("overview");
+  const [month, setMonth] = useState(currentMonth);
+  const [category, setCategory] = useState("all");
+  const [query, setQuery] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [notice, setNotice] = useState("");
+  const monthly = expenses.filter((e) => e.date.startsWith(month));
+  const total = monthly.reduce((sum, e) => sum + e.amount, 0);
+  const paidByMe = monthly
+    .filter((e) => e.payer === "Ja")
+    .reduce((sum, e) => sum + e.amount, 0);
+  const budget = 450000;
+  const remaining = budget - total;
+  const categoryTotals = categories.map((c) => ({
+    ...c,
+    total: monthly
+      .filter((e) => e.category === c.name)
+      .reduce((sum, e) => sum + e.amount, 0),
+  }));
+  const visible = monthly
+    .filter(
+      (e) =>
+        (category === "all" || e.category === category) &&
+        e.title.toLocaleLowerCase("pl").includes(query.toLocaleLowerCase("pl")),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date));
+  let end = 0;
+  const gradient = categoryTotals
+    .filter((c) => c.total > 0)
+    .map((c) => {
+      const start = end;
+      end += (c.total / (total || 1)) * 100;
+      return `${c.color} ${start}% ${end}%`;
+    })
+    .join(", ");
+  const monthLabel = month
+    ? new Date(`${month}-01T12:00:00`).toLocaleDateString("pl-PL", {
+        month: "long",
+        year: "numeric",
+      })
+    : "Wybierz miesiąc";
+  const months = [
+    ...new Set([
+      currentMonth,
+      ...expenses.map((e) => e.date.slice(0, 7)),
+      ...[1, 2].map((offset) => {
+        const d = new Date(today.getFullYear(), today.getMonth() - offset, 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      }),
+    ]),
+  ]
+    .sort()
+    .reverse();
+  function navigate(next: "overview" | "expenses") {
+    setPage(next);
+    setCategory("all");
+    setQuery("");
+  }
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <a
+          className="brand"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("overview");
+          }}
+        >
+          <span className="brand-mark">
+            <Icon name="home" size={23} />
+          </span>
+          <span>
+            nasz dom<span className="brand-sub">WSPÓLNE FINANSE</span>
+          </span>
+        </a>
+        <div className="household">
+          <span className="household-icon">
+            <Icon name="people" />
+          </span>
+          <div>
+            <strong>Nasze gospodarstwo</strong>
+            <span>Przykład · 2 osoby</span>
+          </div>
+          <span className="status-dot" />
+        </div>
+        <span className="nav-label">TWOJA CODZIENNOŚĆ</span>
+        <nav aria-label="Menu główne">
+          <button
+            className={page === "overview" ? "active" : ""}
+            onClick={() => navigate("overview")}
+          >
+            <Icon name="grid" />
+            Przegląd
+          </button>
+          <button
+            className={page === "expenses" ? "active" : ""}
+            onClick={() => navigate("expenses")}
+          >
+            <Icon name="list" />
+            Wydatki<span className="nav-count">{expenses.length}</span>
+          </button>
+        </nav>
+        <div className="sidebar-note">
+          <Icon name="leaf" size={26} />
+          <h3>Razem jest prościej.</h3>
+          <p>Małe wydatki, wspólne plany. Wszystko w jednym miejscu.</p>
+        </div>
+        <div className="profile">
+          <span className="avatar">TY</span>
+          <div>
+            <strong>Twoja przestrzeń</strong>
+            <span>Wersja demonstracyjna</span>
+          </div>
+        </div>
+      </aside>
+      <main>
+        <header className="topbar">
+          <div className="breadcrumb">
+            Nasze gospodarstwo <Icon name="arrow" size={13} />
+            <strong>{page === "overview" ? "Przegląd" : "Wydatki"}</strong>
+          </div>
+          <span className="demo-pill">
+            <span /> TRYB DEMO
+          </span>
+        </header>
+        <div className="page-content">
+          <div className="page-heading">
+            <div>
+              <span className="eyebrow">
+                DOMOWY SPOKÓJ ZACZYNA SIĘ OD PORZĄDKU
+              </span>
+              <h1>
+                {page === "overview"
+                  ? "Wszystko pod kontrolą."
+                  : "Każdy wydatek ma swoje miejsce."}
+              </h1>
+              <p>Wasze wydatki, jeden przejrzysty widok.</p>
+            </div>
+            <button className="primary" onClick={() => setShowForm(true)}>
+              <Icon name="plus" size={19} />
+              Dodaj wydatek
+            </button>
+          </div>
+          <div className="period-bar">
+            <div>
+              <span className="period-dot" />
+              <h2 className="month-title">{monthLabel}</h2>
+              <span className="period-caption">Wasz miesiąc w liczbach</span>
+            </div>
+            <label className="month-select">
+              <span className="sr-only">Wybierz miesiąc</span>
+              <select value={month} onChange={(e) => setMonth(e.target.value)}>
+                {months.map((m) => (
+                  <option key={m} value={m}>
+                    {new Date(`${m}-01T12:00:00`).toLocaleDateString("pl-PL", {
+                      month: "long",
+                      year: "numeric",
+                    })}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {notice && (
+            <div className="notice" role="status">
+              {notice}
+              <button
+                className="icon-button"
+                aria-label="Zamknij powiadomienie"
+                onClick={() => setNotice("")}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+          )}
+          <section className="stats-grid" aria-label="Podsumowanie miesiąca">
+            <article className="stat-card total-card">
+              <div className="stat-top">
+                <span>Łączne wydatki</span>
+                <Icon name="wallet" />
+              </div>
+              <strong className="stat-value">{formatMoney(total)}</strong>
+              <div className="stat-foot">
+                <span className="light-dot" />
+                {monthly.length} {monthly.length === 1 ? "wydatek" : "wydatków"}{" "}
+                w tym miesiącu
+              </div>
+              <div className="card-decoration" />
+            </article>
+            <article className="stat-card">
+              <div className="stat-top">
+                <span>Pozostało w budżecie</span>
+                <span className="mini-icon">
+                  <Icon name="leaf" size={19} />
+                </span>
+              </div>
+              <strong
+                className={`stat-value ${remaining < 0 ? "negative" : ""}`}
+              >
+                {formatMoney(remaining)}
+              </strong>
+              <div className="budget-track">
+                <span
+                  style={{ width: `${Math.min(100, (total / budget) * 100)}%` }}
+                />
+              </div>
+              <div className="stat-foot">
+                Budżet przykładowy: {formatMoney(budget)}
+              </div>
+            </article>
+            <article className="stat-card">
+              <div className="stat-top">
+                <span>Twój udział w płatnościach</span>
+                <span className="mini-icon lavender">
+                  <Icon name="people" size={19} />
+                </span>
+              </div>
+              <strong className="stat-value">{formatMoney(paidByMe)}</strong>
+              <div className="stat-foot">
+                <span className="small-avatar">TY</span>Opłacone przez „Ja” ·
+                bez rozliczenia
+              </div>
+            </article>
+          </section>
+          {page === "overview" && (
+            <section className="insights-grid">
+              <article className="panel category-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Na co wydajecie?</h2>
+                    <p>Wydatki według kategorii</p>
+                  </div>
+                  <span className="subtle-tag">
+                    {categoryTotals.filter((c) => c.total).length} kategorii
+                  </span>
+                </div>
+                <div className="category-body">
+                  <div
+                    className="donut"
+                    style={{
+                      background: gradient
+                        ? `conic-gradient(${gradient})`
+                        : "#edf0eb",
+                    }}
+                    role="img"
+                    aria-label={`Wykres kategorii. Łącznie ${formatMoney(total)}`}
+                  >
+                    <div>
+                      <span>Łącznie</span>
+                      <strong>{formatMoney(total)}</strong>
+                      <small>w tym miesiącu</small>
+                    </div>
+                  </div>
+                  <div className="legend">
+                    {categoryTotals.map((c) => (
+                      <button
+                        key={c.name}
+                        onClick={() => {
+                          setCategory(c.name);
+                          setPage("expenses");
+                        }}
+                      >
+                        <span
+                          className="legend-color"
+                          style={{ background: c.color }}
+                        />
+                        <span>{c.name}</span>
+                        <strong>{formatMoney(c.total)}</strong>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </article>
+              <article className="together-card">
+                <span className="eyebrow">DOBRZE MIEĆ WSPÓLNY PLAN</span>
+                <div className="plant-illustration" aria-hidden="true">
+                  <span className="plant-ring ring-one" />
+                  <span className="plant-ring ring-two" />
+                  <Icon name="leaf" size={72} />
+                  <span className="plant-spark">✦</span>
+                </div>
+                <h2>
+                  Więcej na to,
+                  <br />
+                  co dla Was ważne.
+                </h2>
+                <p>
+                  Przejrzyste wydatki pomagają znaleźć miejsce na wspólne
+                  przyjemności.
+                </p>
+                <button onClick={() => navigate("expenses")}>
+                  Przejrzyj wydatki <Icon name="arrow" size={15} />
+                </button>
+              </article>
+            </section>
+          )}
+          <section className="panel transactions">
+            <div className="panel-heading">
+              <div>
+                <h2>
+                  {page === "overview"
+                    ? "Ostatnie wydatki"
+                    : "Wszystkie wydatki"}
+                </h2>
+                <p>Codzienność zapisana w szczegółach</p>
+              </div>
+              {page === "overview" && (
+                <button
+                  className="text-button"
+                  onClick={() => navigate("expenses")}
+                >
+                  Zobacz wszystkie <Icon name="arrow" size={14} />
+                </button>
+              )}
+            </div>
+            <div className="filters">
+              <label className="search">
+                <Icon name="search" size={18} />
+                <span className="sr-only">Szukaj wydatku</span>
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Szukaj wydatku…"
+                />
+              </label>
+              <label>
+                <span className="sr-only">Filtruj kategorię</span>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                >
+                  <option value="all">Wszystkie kategorie</option>
+                  {categories.map((c) => (
+                    <option key={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>WYDATEK</th>
+                    <th>KATEGORIA</th>
+                    <th>DATA</th>
+                    <th>KTO ZAPŁACIŁ</th>
+                    <th className="amount-cell">KWOTA</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(page === "overview" ? visible.slice(0, 5) : visible).map(
+                    (expense) => {
+                      const c = categories.find(
+                        (c) => c.name === expense.category,
+                      )!;
+                      return (
+                        <tr key={expense.id}>
+                          <td>
+                            <div className="expense-title">
+                              <span
+                                className="expense-icon"
+                                style={{
+                                  background: `${c.color}17`,
+                                  color: c.color,
+                                }}
+                              >
+                                <Icon name={c.icon} />
+                              </span>
+                              <strong>{expense.title}</strong>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="category-tag">
+                              {expense.category}
+                            </span>
+                          </td>
+                          <td className="date-cell">
+                            {new Date(
+                              `${expense.date}T12:00:00`,
+                            ).toLocaleDateString("pl-PL", {
+                              day: "2-digit",
+                              month: "short",
+                            })}
+                          </td>
+                          <td>
+                            <span
+                              className={`payer-avatar ${expense.payer === "Ja" ? "" : "other"}`}
+                            >
+                              {expense.payer === "Ja" ? "TY" : "2"}
+                            </span>
+                            <span className="payer-name">{expense.payer}</span>
+                          </td>
+                          <td className="amount-cell">
+                            <strong>{formatMoney(expense.amount)}</strong>
+                          </td>
+                        </tr>
+                      );
+                    },
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {visible.length === 0 && (
+              <div className="empty-state">
+                <Icon name="search" size={28} />
+                <h3>Tu jeszcze jest spokojnie.</h3>
+                <p>
+                  Brak wydatków pasujących do wybranego miesiąca lub filtrów.
+                </p>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setCategory("all");
+                    setQuery("");
+                  }}
+                >
+                  Wyczyść filtry
+                </button>
+              </div>
+            )}
+            <div className="table-footer">
+              {visible.length} pasujących wydatków<span>Kwoty w PLN</span>
+            </div>
+          </section>
+          <footer className="page-footer">
+            <span>
+              <Icon name="leaf" size={15} /> Mniej liczenia. Więcej wspólnego
+              życia.
+            </span>
+            <span>Dane przykładowe · Zmiany znikną po odświeżeniu</span>
+          </footer>
+        </div>
+      </main>
+      {showForm && (
+        <ExpenseForm
+          onClose={() => setShowForm(false)}
+          onSave={(expense) => {
+            setExpenses((previous) => [expense, ...previous]);
+            setMonth(expense.date.slice(0, 7));
+            setCategory("all");
+            setQuery("");
+            setNotice(`Dodano „${expense.title}” do wersji demonstracyjnej.`);
+          }}
+        />
+      )}
+    </div>
+  );
+}
