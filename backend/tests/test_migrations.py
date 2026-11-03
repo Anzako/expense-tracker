@@ -72,7 +72,7 @@ def test_upgrade_preserves_household_and_downgrade_restores_it(
     command.upgrade(config, "head")
 
 
-def test_upgrade_keeps_household_identity_and_bootstrap_adds_nobody(
+def test_upgrade_keeps_household_identity_and_bootstrap_adds_ja(
     migration_engine: Engine,
 ) -> None:
     household_id = uuid4()
@@ -104,13 +104,19 @@ def test_upgrade_keeps_household_identity_and_bootstrap_adds_nobody(
         assert row.created_at == created_at
 
     with Session(migration_engine) as session:
-        assert seed_default_group(session) is False
+        assert seed_default_group(session) is True
         session.commit()
     with migration_engine.connect() as connection:
-        participants = connection.execute(
-            text("SELECT count(*) FROM group_participants")
-        ).scalar_one()
-        assert participants == 0
+        names = (
+            connection.execute(
+                text(
+                    "SELECT display_name FROM group_participants ORDER BY display_name"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert names == ["Ja"]
         category_id = connection.execute(
             text("SELECT id FROM categories WHERE name = 'Zakupy spożywcze'")
         ).scalar_one()

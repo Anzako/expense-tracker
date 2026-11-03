@@ -4,7 +4,12 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from expense_tracker.schemas import ExpenseWrite, GroupCreate, ParticipantCreate
+from expense_tracker.schemas import (
+    MAX_MINOR,
+    ExpenseWrite,
+    GroupCreate,
+    ParticipantCreate,
+)
 
 
 def expense_payload(**overrides: object) -> dict[str, object]:
@@ -19,7 +24,7 @@ def expense_payload(**overrides: object) -> dict[str, object]:
     return payload
 
 
-@pytest.mark.parametrize("amount", [0, -1, 1.234, True])
+@pytest.mark.parametrize("amount", [0, -1, 1.234, True, MAX_MINOR + 1])
 def test_amount_must_be_a_positive_integer_of_grosze(amount: object) -> None:
     with pytest.raises(ValidationError):
         ExpenseWrite(**expense_payload(total_minor=amount))

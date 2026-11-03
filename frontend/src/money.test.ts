@@ -34,6 +34,11 @@ test("formats grosze back into the amount field", () => {
   assert.throws(() => minorToInput(1.5));
 });
 
+test("formats the largest allowed amount in full", () => {
+  assert.equal(formatMoney(99_999_999_999), "999 999 999,99 zł");
+  assert.equal(formatMoney(450_000 - 99_999_999_999), "−999 995 499,99 zł");
+});
+
 test("formats integer amounts without decimal money calculations", () => {
   assert.equal(formatMoney(1), "0,01 zł");
   assert.equal(formatMoney(12345), "123,45 zł");

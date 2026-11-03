@@ -69,6 +69,7 @@ def test_invalid_json_missing_fields_and_wrong_types(client: TestClient) -> None
         json=_expense("ą" * 201, payer_id),
     )
     assert too_long.status_code == 422
+    assert "najwyżej 200" in str(too_long.json()["detail"])
 
     malformed = client.get("/api/groups/nie-uuid/expenses")
     assert malformed.status_code == 422
@@ -108,6 +109,8 @@ def test_boundary_amounts_and_unicode_titles_round_trip(client: TestClient) -> N
         json=_expense("Za dużo", payer_id, total_minor=MAX_MINOR + 1),
     )
     assert over.status_code == 422
+    stored = client.get(f"/api/groups/{group_id}/expenses")
+    assert "Za dużo" not in [item["title"] for item in stored.json()]
 
 
 def test_other_group_ids_do_not_reveal_or_change_expenses(client: TestClient) -> None:

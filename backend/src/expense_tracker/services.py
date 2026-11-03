@@ -149,22 +149,40 @@ def delete_expense(
 
 
 def seed_default_group(session: Session) -> bool:
-    """Create the first group and participant „Ja” when the database is empty.
+    """Ensure there is a group and that every group has an active participant.
 
-    Repeating the command does nothing once any group exists, so a renamed
-    group or an extra participant is left alone.
+    A new database gets „Nasze gospodarstwo”. A group with no active
+    participant, including a household migrated without members, gets „Ja”.
+    A second run does not add another „Ja” and does not rename anything.
     """
-    existing = session.scalar(select(Group.id).limit(1))
-    if existing is not None:
-        return False
-    group = Group(name=DEFAULT_GROUP_NAME, kind="home", currency="PLN")
-    session.add(group)
-    session.flush()
-    session.add(
-        GroupParticipant(group_id=group.id, display_name=DEFAULT_PARTICIPANT_NAME)
-    )
-    session.flush()
-    return True
+    changed = False
+    groups = list(session.scalars(select(Group).order_by(Group.created_at, Group.id)))
+    if not groups:
+        group = Group(name=DEFAULT_GROUP_NAME, kind="home", currency="PLN")
+        session.add(group)
+        session.flush()
+        groups = [group]
+        changed = True
+    for group in groups:
+        active = session.scalar(
+            select(GroupParticipant.id)
+            .where(
+                GroupParticipant.group_id == group.id,
+                GroupParticipant.retired_at.is_(None),
+            )
+            .limit(1)
+        )
+        if active is None:
+            session.add(
+                GroupParticipant(
+                    group_id=group.id,
+                    display_name=DEFAULT_PARTICIPANT_NAME,
+                )
+            )
+            changed = True
+    if changed:
+        session.flush()
+    return changed
 
 
 def _payer(session: Session, group_id: UUID, participant_id: UUID) -> GroupParticipant:

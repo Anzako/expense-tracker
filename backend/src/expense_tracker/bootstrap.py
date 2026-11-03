@@ -6,7 +6,7 @@ from expense_tracker.services import seed_default_group
 
 
 def main() -> None:
-    """Create the default group once. Safe to run again; it will not duplicate."""
+    """Fill a missing group or participant „Ja”. Safe to run again."""
     engine = create_database_engine(Settings())
     try:
         with Session(engine) as session:
@@ -15,9 +15,9 @@ def main() -> None:
     finally:
         engine.dispose()
     if created:
-        print("Utworzono grupę „Nasze gospodarstwo” i uczestnika „Ja”.")
+        print("Dopisano brakującą grupę albo uczestnika „Ja”.")
     else:
-        print("Grupa już istnieje — nic nie zmieniono.")
+        print("Grupa i aktywny uczestnik już są — nic nie zmieniono.")
 
 
 if __name__ == "__main__":

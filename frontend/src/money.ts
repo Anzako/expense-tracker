@@ -21,11 +21,15 @@ export function minorToInput(amount: number): string {
   return `${whole},${cents}`;
 }
 
+function groupThousands(value: number): string {
+  return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
 export function formatMoney(amount: number): string {
   if (!Number.isSafeInteger(amount))
     throw new Error("Kwota musi być całkowitą liczbą groszy.");
   const absolute = Math.abs(amount);
-  const whole = Math.floor(absolute / 100).toLocaleString("pl-PL");
+  const whole = groupThousands(Math.floor(absolute / 100));
   const cents = String(absolute % 100).padStart(2, "0");
   return `${amount < 0 ? "−" : ""}${whole},${cents} zł`;
 }

@@ -16,6 +16,7 @@
 }
 body {
   margin: 0;
+  overflow-x: clip;
 }
 button,
 input,
@@ -341,10 +342,11 @@ main {
   color: #99a18e;
   margin-left: 6px;
 }
-.month-select select {
+.month-select input {
   font-size: 10px;
   background: #fcfdfa;
-  min-width: 150px;
+  min-width: 0;
+  max-width: 100%;
 }
 .stats-grid {
   display: grid;
@@ -378,6 +380,9 @@ main {
   font-variant-numeric: tabular-nums;
   position: relative;
   z-index: 1;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.15;
 }
 .stat-foot {
   color: #96a08e;
@@ -718,11 +723,15 @@ td {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 .expense-title strong {
   color: #53634a;
   font-size: 11px;
   font-weight: 550;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .expense-icon {
   width: 32px;
@@ -843,6 +852,8 @@ dialog {
   padding: 30px;
   max-width: 490px;
   width: calc(100% - 32px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   color: #33472c;
   box-shadow: 0 25px 100px #172b2440;
 }
@@ -897,6 +908,10 @@ form select {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 25px;
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding-top: 8px;
 }
 .secondary {
   border: 1px solid #dce3d5;
@@ -1271,10 +1286,10 @@ form select {
   .month-title {
     font-size: 12px;
   }
-  .month-select select {
+  .month-select input {
     font-size: 9px;
     min-width: 0;
-    max-width: 145px;
+    max-width: 9.5rem;
     padding: 8px;
   }
   .category-body {
@@ -1345,6 +1360,8 @@ form select {
   .transactions td {
     border: 0;
     padding: 3px 0;
+    overflow-wrap: anywhere;
+    max-width: 100%;
   }
   .transactions td:first-child,
   .transactions td.amount-cell {

@@ -68,6 +68,35 @@ def test_seed_creates_default_group_once(db_session: Session) -> None:
     assert [person.display_name for person in participants] == ["Ja"]
 
 
+def test_seed_adds_ja_when_a_group_has_no_active_participant(
+    db_session: Session,
+) -> None:
+    from datetime import UTC, datetime
+
+    empty = _group(db_session, "Po migracji")
+    staffed = _group(db_session, "Z Gabią")
+    _participant(db_session, staffed.id, "Gabi")
+    retired_group = _group(db_session, "Tylko byli")
+    retired = _participant(db_session, retired_group.id, "Były")
+    retired.retired_at = datetime.now(UTC)
+    db_session.flush()
+
+    assert seed_default_group(db_session) is True
+    assert [
+        person.display_name
+        for person in list_participants(db_session, empty.id, AccessContext())
+    ] == ["Ja"]
+    assert [
+        person.display_name
+        for person in list_participants(db_session, staffed.id, AccessContext())
+    ] == ["Gabi"]
+    assert [
+        person.display_name
+        for person in list_participants(db_session, retired_group.id, AccessContext())
+    ] == ["Ja"]
+    assert seed_default_group(db_session) is False
+
+
 def test_anonymous_access_lists_every_group_until_accounts_exist(
     db_session: Session,
 ) -> None:

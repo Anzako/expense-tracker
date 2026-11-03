@@ -29,9 +29,24 @@ type Expense = {
   payer: string;
   payerId: string;
 };
-const today = new Date();
-const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-const currentMonth = localDate.slice(0, 7);
+function formatLocalDate(day: Date): string {
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
+function polishPhrase(
+  count: number,
+  one: string,
+  few: string,
+  many: string,
+): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (count === 1) return `1 ${one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return `${count} ${few}`;
+  }
+  return `${count} ${many}`;
+}
 
 function categoryMeta(name: string) {
   return (
@@ -44,20 +59,15 @@ function categoryMeta(name: string) {
 }
 
 function peopleLabel(count: number): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (count === 1) return "1 osoba";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return `${count} osoby`;
-  }
-  return `${count} osób`;
+  return polishPhrase(count, "osoba", "osoby", "osób");
 }
 
-function recentMonths(): string[] {
-  return Array.from({ length: 12 }, (_, index) => {
-    const day = new Date(today.getFullYear(), today.getMonth() - index, 1);
-    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}`;
-  });
+function showMoney(amount: number): string {
+  try {
+    return formatMoney(amount);
+  } catch {
+    return "—";
+  }
 }
 
 function errorText(error: unknown): string {
@@ -163,16 +173,20 @@ function ExpenseForm({
   onClose,
   onSave,
   onAddParticipant,
+  unavailableMessage,
 }: {
   participants: Participant[];
   initial: Expense | null;
   onClose: () => void;
   onSave: (expense: ExpenseInput) => Promise<void>;
   onAddParticipant: (name: string) => Promise<Participant>;
+  unavailableMessage: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const busy = useRef(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const localDate = formatLocalDate(new Date());
   const [newName, setNewName] = useState("");
   const [payerId, setPayerId] = useState(
     initial?.payerId ?? participants[0]?.id ?? "",
@@ -181,13 +195,23 @@ function ExpenseForm({
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
+  function beginWork(): boolean {
+    if (busy.current) return false;
+    busy.current = true;
+    setSaving(true);
+    return true;
+  }
+  function endWork() {
+    busy.current = false;
+    setSaving(false);
+  }
   async function addPerson() {
     const name = newName.trim();
     if (!name) {
       setError("Podaj imię uczestnika.");
       return;
     }
-    setSaving(true);
+    if (!beginWork()) return;
     try {
       const created = await onAddParticipant(name);
       setPayerId(created.id);
@@ -196,21 +220,27 @@ function ExpenseForm({
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setSaving(false);
+      endWork();
     }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!beginWork()) return;
     const data = new FormData(event.currentTarget);
-    setSaving(true);
+    const today = formatLocalDate(new Date());
     try {
       const title = String(data.get("title")).trim();
       if (!title) throw new Error("Podaj nazwę wydatku.");
       const date = String(data.get("date"));
-      if (!date || date > localDate) {
+      if (!date || date > today) {
         throw new Error("Wybierz datę nie późniejszą niż dzisiaj.");
       }
-      if (!payerId) throw new Error("Wybierz, kto zapłacił.");
+      if (!payerId) {
+        throw new Error(
+          unavailableMessage ||
+            "W tej grupie nie ma uczestnika. Dodaj osobę albo uruchom polecenie bootstrap.",
+        );
+      }
       const amount = parseAmount(String(data.get("amount")));
       await onSave({
         title,
@@ -222,7 +252,8 @@ function ExpenseForm({
       onClose();
     } catch (err) {
       setError(errorText(err));
-      setSaving(false);
+    } finally {
+      endWork();
     }
   }
   return (
@@ -346,7 +377,9 @@ export default function App() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [page, setPage] = useState<"overview" | "expenses">("overview");
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(() =>
+    formatLocalDate(new Date()).slice(0, 7),
+  );
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -479,7 +512,11 @@ export default function App() {
         year: "numeric",
       })
     : "Wybierz miesiąc";
-  const months = recentMonths();
+  const noParticipantMessage =
+    participants.length === 0
+      ? error ||
+        "W tej grupie nie ma uczestnika. Dodaj osobę w formularzu albo uruchom polecenie bootstrap."
+      : "";
   function navigate(next: "overview" | "expenses") {
     setPage(next);
     setCategory("all");
@@ -585,21 +622,23 @@ export default function App() {
             </div>
             <label className="month-select">
               <span className="sr-only">Wybierz miesiąc</span>
-              <select value={month} onChange={(e) => setMonth(e.target.value)}>
-                {months.map((m) => (
-                  <option key={m} value={m}>
-                    {new Date(`${m}-01T12:00:00`).toLocaleDateString("pl-PL", {
-                      month: "long",
-                      year: "numeric",
-                    })}
-                  </option>
-                ))}
-              </select>
+              <input
+                type="month"
+                value={month}
+                onChange={(event) => {
+                  if (event.target.value) setMonth(event.target.value);
+                }}
+              />
             </label>
           </div>
           {error && (
             <div className="banner-error" role="alert">
               {error}
+            </div>
+          )}
+          {!loading && group && !error && participants.length === 0 && (
+            <div className="banner-error" role="status">
+              {noParticipantMessage}
             </div>
           )}
           {loading && (
@@ -625,10 +664,15 @@ export default function App() {
                 <span>Łączne wydatki</span>
                 <Icon name="wallet" />
               </div>
-              <strong className="stat-value">{formatMoney(total)}</strong>
+              <strong className="stat-value">{showMoney(total)}</strong>
               <div className="stat-foot">
                 <span className="light-dot" />
-                {monthly.length} {monthly.length === 1 ? "wydatek" : "wydatków"}{" "}
+                {polishPhrase(
+                  monthly.length,
+                  "wydatek",
+                  "wydatki",
+                  "wydatków",
+                )}{" "}
                 w tym miesiącu
               </div>
               <div className="card-decoration" />
@@ -643,7 +687,7 @@ export default function App() {
               <strong
                 className={`stat-value ${remaining < 0 ? "negative" : ""}`}
               >
-                {formatMoney(remaining)}
+                {showMoney(remaining)}
               </strong>
               <div className="budget-track">
                 <span
@@ -651,7 +695,7 @@ export default function App() {
                 />
               </div>
               <div className="stat-foot">
-                Budżet przykładowy: {formatMoney(budget)}
+                Budżet przykładowy: {showMoney(budget)}
               </div>
             </article>
             <article className="stat-card">
@@ -661,7 +705,7 @@ export default function App() {
                   <Icon name="people" size={19} />
                 </span>
               </div>
-              <strong className="stat-value">{formatMoney(paidByMe)}</strong>
+              <strong className="stat-value">{showMoney(paidByMe)}</strong>
               <div className="stat-foot">
                 <span className="small-avatar">TY</span>Opłacone przez „Ja” ·
                 bez rozliczenia
@@ -689,11 +733,11 @@ export default function App() {
                         : "#edf0eb",
                     }}
                     role="img"
-                    aria-label={`Wykres kategorii. Łącznie ${formatMoney(total)}`}
+                    aria-label={`Wykres kategorii. Łącznie ${showMoney(total)}`}
                   >
                     <div>
                       <span>Łącznie</span>
-                      <strong>{formatMoney(total)}</strong>
+                      <strong>{showMoney(total)}</strong>
                       <small>w tym miesiącu</small>
                     </div>
                   </div>
@@ -711,7 +755,7 @@ export default function App() {
                           style={{ background: c.color }}
                         />
                         <span>{c.name}</span>
-                        <strong>{formatMoney(c.total)}</strong>
+                        <strong>{showMoney(c.total)}</strong>
                       </button>
                     ))}
                   </div>
@@ -838,7 +882,7 @@ export default function App() {
                             <span className="payer-name">{expense.payer}</span>
                           </td>
                           <td className="amount-cell">
-                            <strong>{formatMoney(expense.amount)}</strong>
+                            <strong>{showMoney(expense.amount)}</strong>
                           </td>
                           <td className="amount-cell">
                             <div className="row-actions">
@@ -887,7 +931,13 @@ export default function App() {
               </div>
             )}
             <div className="table-footer">
-              {visible.length} pasujących wydatków<span>Kwoty w PLN</span>
+              {polishPhrase(
+                visible.length,
+                "pasujący wydatek",
+                "pasujące wydatki",
+                "pasujących wydatków",
+              )}
+              <span>Kwoty w PLN</span>
             </div>
           </section>
           <footer className="page-footer">
@@ -910,6 +960,7 @@ export default function App() {
           }}
           onSave={saveExpense}
           onAddParticipant={addParticipant}
+          unavailableMessage={noParticipantMessage}
         />
       )}
     </div>

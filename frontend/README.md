@@ -7,7 +7,7 @@ Ekran wydatków w React, TypeScript i Vite. Kwoty są zapisywane przez API w Pos
 Zainstaluj Node.js 24 LTS (wraz z npm). Z głównego katalogu repozytorium:
 
 ```powershell
-cd frontend
+Set-Location frontend
 npm ci
 npm run dev
 ```

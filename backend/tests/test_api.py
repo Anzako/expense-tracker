@@ -1,7 +1,28 @@
 from datetime import date, timedelta
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from expense_tracker.main import app
+
+
+def test_failed_commit_returns_error_and_stores_nothing(
+    clean_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del clean_database
+
+    def fail_commit(self: Session) -> None:
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(Session, "commit", fail_commit)
+    with TestClient(app, raise_server_exceptions=False) as raw:
+        response = raw.post("/api/groups", json={"name": "Niezatwierdzona"})
+        assert response.status_code >= 500
+        listed = raw.get("/api/groups")
+        assert listed.status_code == 200
+        assert listed.json() == []
 
 
 def test_expense_is_stored_updated_and_deleted(client: TestClient) -> None:

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, get_access_context
-from expense_tracker.dependencies import get_session
+from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
 from expense_tracker.schemas import (
@@ -55,7 +55,9 @@ def post_group(
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> Group:
-    return create_group(session, payload, access)
+    group = create_group(session, payload, access)
+    commit_session(session)
+    return group
 
 
 @router.get("/groups/{group_id}/participants", response_model=list[ParticipantRead])
@@ -78,7 +80,9 @@ def post_participant(
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> GroupParticipant:
-    return _call(lambda: add_participant(session, group_id, payload, access))
+    participant = _call(lambda: add_participant(session, group_id, payload, access))
+    commit_session(session)
+    return participant
 
 
 @router.get("/groups/{group_id}/expenses", response_model=list[ExpenseRead])
@@ -102,7 +106,9 @@ def post_expense(
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> ExpenseRead:
-    return _call(lambda: create_expense(session, group_id, payload, access))
+    expense = _call(lambda: create_expense(session, group_id, payload, access))
+    commit_session(session)
+    return expense
 
 
 @router.put("/groups/{group_id}/expenses/{expense_id}", response_model=ExpenseRead)
@@ -113,7 +119,11 @@ def put_expense(
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> ExpenseRead:
-    return _call(lambda: update_expense(session, group_id, expense_id, payload, access))
+    expense = _call(
+        lambda: update_expense(session, group_id, expense_id, payload, access)
+    )
+    commit_session(session)
+    return expense
 
 
 @router.delete("/groups/{group_id}/expenses/{expense_id}", status_code=204)
@@ -124,4 +134,5 @@ def remove_expense(
     access: AccessContext = access_dependency,
 ) -> Response:
     _call(lambda: delete_expense(session, group_id, expense_id, access))
+    commit_session(session)
     return Response(status_code=204)
