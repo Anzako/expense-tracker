@@ -30,10 +30,11 @@ erDiagram
     GROUP_PARTICIPANTS ||--o{ EXPENSES : jest_platnikiem
     EXPENSES ||--o{ EXPENSE_PARTICIPANTS : utrwala_sklad
     GROUP_PARTICIPANTS ||--o{ EXPENSE_PARTICIPANTS : uczestniczy
-    EXPENSES ||--o{ RECEIPT_FILES : ma_zdjecia
+    CATEGORIES ||--o{ EXPENSES : klasyfikuje
+    EXPENSES ||--o| RECEIPTS : opcjonalny_zalacznik
+    RECEIPTS ||--o{ RECEIPT_FILES : ma_zdjecia
     RECEIPT_FILES ||--o{ OCR_RUNS : jest_odczytywany
-    EXPENSES ||--o{ RECEIPT_ITEMS : ma_pozycje
-    CATEGORIES o|--o{ RECEIPT_ITEMS : klasyfikuje
+    RECEIPTS ||--o{ RECEIPT_ITEMS : ma_pozycje
     RECEIPT_ITEMS ||--o{ ITEM_SHARES : dzieli_koszt
     EXPENSE_PARTICIPANTS ||--o{ ITEM_SHARES : ponosi_koszt
     EXPENSE_PARTICIPANTS ||--o| EQUAL_SHARES : ma_udzial_rownolegly
@@ -131,11 +132,14 @@ Nazwa służy do znalezienia konta, ale zaproszenie wskazuje już stabilne `user
 
 ## 6. Wydatek i jego uczestnicy
 
-### `expenses` — wspólny zapis ręcznego wydatku lub paragonu
+### `expenses` — wydatek; paragon jest tylko opcjonalnym załącznikiem
+
+Decyzja właściciela z 2026-11-03: kategoria należy do wydatku, nie do pozycji paragonu. Paragon jest opcjonalnym załącznikiem: wydatek ma zero albo jeden paragon, a paragon zawsze należy do wydatku. Tabeli `receipts` nie ma w obecnym schemacie. Da się ją dodać później bez przebudowy `expenses`: wiersz wydatku ma `id`, `UNIQUE (group_id, id)` i `category_id`. Przyszły `receipts.expense_id` będzie `NOT NULL` i unikalny, z kluczem obcym do `expenses`.
 
 | Pole | Znaczenie |
 | --- | --- |
 | `id`, `group_id` | Identyfikator i grupa. `UNIQUE (group_id, id)`. |
+| `category_id` | Jedna kategoria całego wydatku, FK do `categories`. Obowiązkowa dla zapisanego wydatku prostego. |
 | `created_by_user_id` | Niezmienny autor. |
 | `payer_participant_id` | Jeden płatnik, przy tworzeniu domyślnie uczestnik autora. W szkicu może być nieustalony. |
 | `title`, `merchant_name` | Opis oraz opcjonalna nazwa sklepu. |
@@ -171,13 +175,22 @@ Używane wyłącznie dla wydatku `split_mode = 'equal'`. Serwer oblicza i zapisu
 
 ## 7. Zdjęcia i OCR
 
+### `receipts` — opcjonalny paragon wydatku
+
+Jeszcze nieutworzone. `id`, `group_id`, `expense_id`, metadane pliku zostają przy `receipt_files`.
+
+- `expense_id` jest obowiązkowy. `UNIQUE (expense_id)` — co najwyżej jeden paragon na wydatek.
+- FK `(group_id, expense_id)` do `expenses (group_id, id)`, żeby paragon nie przeszedł do innej grupy.
+- Wydatek bez tego wiersza nie ma paragonu. Sam wydatek (tytuł, kwota, data, kategoria, płatnik) jest kompletny bez niego.
+- Usuwanie: dopóki etap bez kont kasuje wydatek fizycznie, przyszły klucz obcy może użyć `ON DELETE CASCADE` na tym załączniku. Docelowo wydatek ma być wycofywany, nie kasowany; to jest do poprawy razem z kontami, nie blokuje dodania tabeli.
+
 ### `receipt_files` — prywatne pliki
 
-`id`, `group_id`, `expense_id`, `uploaded_by_user_id`, `storage_key` UNIQUE, `mime_type`, `size_bytes`, `sha256`, `created_at`, `status` (`pending`, `ready`, `failed`, `deleted`).
+`id`, `group_id`, `receipt_id`, `uploaded_by_user_id`, `storage_key` UNIQUE, `mime_type`, `size_bytes`, `sha256`, `created_at`, `status` (`pending`, `ready`, `failed`, `deleted`).
 
-- Zdjęcie należy do szkicu wydatku od momentu przesłania. Jeden paragon może mieć kilka zdjęć.
+- Plik należy do paragonu, nie bezpośrednio do wydatku. Jeden paragon może mieć kilka zdjęć.
 - `storage_key` jest wygenerowanym kluczem, nie ścieżką przekazaną przez użytkownika ani publicznym URL-em.
-- FK `(group_id, expense_id)` zapewnia zgodność grupy. Endpoint pobrania zawsze sprawdza dostęp i docelowe prawo do zdjęć.
+- FK `(group_id, receipt_id)` zapewnia zgodność grupy. Endpoint pobrania zawsze sprawdza dostęp i docelowe prawo do zdjęć.
 - Format i rozmiar są sprawdzane po zawartości pliku. Hash służy do wykrycia możliwego duplikatu; nie jest globalnie unikalny, bo ponowne zdjęcie nie dowodzi tego samego wydatku.
 - Zapis pliku i bazy nie stanowią jednej transakcji: status oraz procedura porządkowania plików obsługują przerwanie przesyłania i osierocone dane.
 - Przyszła zmiana dysku na prywatny magazyn chmurowy nie wymaga zmiany identyfikatorów paragonów.
@@ -192,33 +205,37 @@ Wynik zawiera odczytane teksty, pozycje, wartości i opcjonalne pewności rozpoz
 
 ### `categories`
 
-`id`, `name` UNIQUE, `is_active`, `sort_order`. W pierwszej propozycji wspólny słownik aplikacji. Własne kategorie grup nie są jeszcze wymaganiem.
+`id`, `name` UNIQUE, `is_active`, `sort_order`. Wspólny słownik aplikacji. Wydatek wskazuje jedną pozycję tego słownika przez `expenses.category_id`. Własne kategorie grup nie są jeszcze wymaganiem.
 
 ### `receipt_items` — poprawione pozycje paragonu
 
+Pozycje należą do paragonu, a przez niego do dokładnie jednego wydatku. Wydatek bez paragonu nie ma pozycji. Rodzicem jest `receipt_id`, nie sam wydatek.
+
 | Pole | Znaczenie |
 | --- | --- |
-| `id`, `expense_id` | Identyfikator i rodzic; `UNIQUE (expense_id, id)`. |
-| `position` | Kolejność na paragonie; `UNIQUE (expense_id, position)`. |
+| `id`, `receipt_id` | Identyfikator i rodzic; `UNIQUE (receipt_id, id)`. |
+| `position` | Kolejność na paragonie; `UNIQUE (receipt_id, position)`. |
 | `name` | Poprawiona nazwa produktu. |
 | `quantity`, `unit` | Dokładna ilość i jednostka (`piece`, `kg`, `g`, `l`, `ml`, `other`). Brak jednostki w OCR nie jest automatycznie sztuką. |
 | `unit_price_minor` | Opcjonalna cena jednostkowa w groszach. Nie jest podstawą podziału, jeżeli odczytano poprawną kwotę pozycji. |
 | `subtotal_minor` | Opcjonalna kwota przed rabatem pozycji. |
 | `line_discount_minor` | Opcjonalna kwota rabatu na pozycję. |
 | `total_minor` | Kwota pozycji po jej rabatach, przed rabatem ogólnym; to podstawowa kwota do podziału. |
-| `suggested_category_id`, `category_id` | Propozycja i wybrana kategoria. Ręczna poprawka nie jest zastępowana ponownym OCR. |
-| `category_source` | `rule` lub `manual`, opcjonalnie brak. |
+| `suggested_category_id`, `category_id` | Otwarte. Kategoria wydatku jest już na `expenses.category_id`. [PRODUCT_SPEC.md](PRODUCT_SPEC.md) mówi też o kategorii produktu. Nie zapisujemy drugiej kategorii pozycji, dopóki to nie zostanie rozstrzygnięte. |
+| `category_source` | Otwarte razem z kategorią pozycji: `rule` albo `manual`. |
 | `split_method` | `default_equal`, `selected_equal`, `quantity`. |
 
 Jeżeli znane są wszystkie trzy kwoty pozycji, sprawdzamy `subtotal_minor - line_discount_minor = total_minor`. Jeśli paragon podaje tylko cenę po rabacie, nie zgadujemy kwoty przed rabatem i nie odejmujemy tego rabatu ponownie. Cena jednostkowa razy ilość może wymagać zaokrąglenia z `Decimal` według jawnej reguły paragonu; różnica wymaga sprawdzenia, nie cichej korekty.
 
-Szkic dopuszcza niepełne pola. Zatwierdzona pozycja wymaga co najmniej nazwy, nieujemnej kwoty i poprawnego trybu podziału. `quantity` jest wymagana dla trybu ilościowego. Rozróżniamy potwierdzone zero od brakującej kwoty. Szczegółowe jednostki i kategorie nieznane pozostają do ustalenia.
+Szkic dopuszcza niepełne pola. Zatwierdzona pozycja wymaga co najmniej nazwy, nieujemnej kwoty i poprawnego trybu podziału. `quantity` jest wymagana dla trybu ilościowego. Rozróżniamy potwierdzone zero od brakującej kwoty. Szczegółowe jednostki pozostają do ustalenia.
+
+Otwarte: ręczny wydatek rozpisany na produkty bez zdjęcia. Specyfikacja pozwala dzielić koszt bez fotografii. Nie jest ustalone, czy takie pozycje wiszą wtedy bezpośrednio na wydatku, czy powstaje wiersz `receipts` bez pliku. Do tej decyzji pozycje są opisane tylko jako dzieci paragonu.
 
 ### `item_shares` — kto ponosi koszt produktu
 
 `expense_id`, `item_id`, `participant_id`, `assigned_quantity` (opcjonalny dodatni `INTEGER`), `amount_minor` (nieujemny `BIGINT`), `selection_source` (`explicit`, `default`). PK `(item_id, participant_id)`.
 
-- FK `(expense_id, item_id)` do pozycji i `(expense_id, participant_id)` do uczestników wydatku. Nie da się podpiąć udziału do osoby z innego wydatku.
+- FK `(receipt_id, item_id)` do pozycji paragonu i `(expense_id, participant_id)` do uczestników wydatku. `expense_id` musi być wydatkiem tego paragonu. Nie da się podpiąć udziału do osoby z innego wydatku.
 - `default_equal`: serwer tworzy wynik dla utrwalonej listy uczestników; nie pozostawia pustej listy do późniejszego dynamicznego przeliczenia.
 - `selected_equal`: wybrane osoby dzielą koszt równo; `assigned_quantity` jest puste.
 - `quantity`: przypisania są całkowitą liczbą sztuk, a kwoty dzielimy z wartości całej pozycji według ilości. Ten tryb nie jest dostępny dla produktów ważonych.
@@ -308,9 +325,10 @@ Poza indeksami PK/UNIQUE potrzebujemy przede wszystkim:
 - `group_invitations (invited_user_id, status)`.
 - `expenses (group_id, status, purchase_date DESC, id)` — lista wydatków i raporty.
 - `expenses (group_id, payer_participant_id)`.
-- `receipt_items (expense_id)` i indeksów FK kategorii.
+- `receipts (expense_id)` — unikalność i tak daje ten indeks; osobny nie jest potrzebny.
+- `receipt_items (receipt_id)`.
 - `item_shares (expense_id, participant_id)`.
-- `receipt_files (expense_id)`; `ocr_runs (receipt_file_id, started_at DESC)`.
+- `receipt_files (receipt_id)`; `ocr_runs (receipt_file_id, started_at DESC)`.
 - `settlements (group_id, paid_on, id)` oraz FK płatnika i odbiorcy.
 - `auth_sessions (user_id)` i indeksu daty wygaśnięcia do porządkowania.
 
@@ -325,8 +343,8 @@ Nie zmieniamy już zastosowanej migracji `c47dca04048e`. Nie usuwamy bazy ani wo
 1. **Grupy i tożsamość:** utwórz konta; migracją zmień nazwę `households` na `groups`, zachowując UUID, nazwy i czas utworzenia. Dodaj typ grupy (`home` dla istniejących gospodarstw), walutę i pozostałe pola. Przemianuj ograniczenia. Dodaj uczestników, role, członkostwa i sesje.
 2. **Własność starych grup:** nowy autor/właściciel nie może zostać wymyślony w migracji. Najpierw dopuszczalne puste pole, potem jawne przypisanie istniejących grup do wskazanego konta i członkostwa, a dopiero następnie wymagane `NOT NULL`. Jeżeli baza jest pusta, należy to sprawdzić, nie zakładać. Zmiana modelu `Household` na `Group` i API idzie razem z migracją; nie zmieniamy nazwy kolumny wyłącznie w kodzie.
 3. **Zaproszenia:** dołóż zaproszenia i jawne łączenie kont z uczestnikami.
-4. **Szkice i pliki:** wydatki, uczestnicy wydatków, zdjęcia i próby OCR.
-5. **Podział:** kategorie, pozycje, udziały i rabaty oraz serwis potwierdzania.
+4. **Szkice i pliki:** wydatki są rodzicem. Paragon, zdjęcia i próby OCR dochodzą później jako opcjonalny załącznik `receipts` (zero albo jeden na wydatek), bez zmiany identyfikatora wydatku.
+5. **Podział:** kategoria wydatku jest już przy `expenses.category_id`. Pozycje paragonu, udziały i rabaty oraz serwis potwierdzania dochodzą później. Kategoria pojedynczego produktu pozostaje otwarta.
 6. **Rozliczenia:** spłaty, zapytania sald, propozycje przelewów i uzgodniona historia zmian.
 
 Przed każdą migracją na używanej bazie robimy backup. Testujemy przejście od obecnej rewizji na tymczasowej bazie PostgreSQL, zachowanie istniejącego rekordu grupy i poprawność ograniczeń. Nie wykonujemy testowych `downgrade` na bazie z rzeczywistymi danymi.

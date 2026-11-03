@@ -1322,6 +1322,58 @@ form select {
   .text-button {
     font-size: 9px;
   }
+  .transactions .table-scroll {
+    overflow-x: visible;
+  }
+  .transactions table,
+  .transactions tbody,
+  .transactions tr,
+  .transactions td {
+    display: block;
+    width: auto;
+  }
+  .transactions thead {
+    display: none;
+  }
+  .transactions table {
+    white-space: normal;
+  }
+  .transactions tr {
+    padding: 12px 18px 8px;
+    border-bottom: 1px solid #f0f2eb;
+  }
+  .transactions td {
+    border: 0;
+    padding: 3px 0;
+  }
+  .transactions td:first-child,
+  .transactions td.amount-cell {
+    padding-left: 0;
+    padding-right: 0;
+    text-align: left;
+  }
+  .transactions td:nth-child(2)::before,
+  .transactions td:nth-child(3)::before,
+  .transactions td:nth-child(4)::before,
+  .transactions td:nth-child(5)::before {
+    color: #9aa48f;
+  }
+  .transactions td:nth-child(2)::before {
+    content: "Kategoria · ";
+  }
+  .transactions td:nth-child(3)::before {
+    content: "Data · ";
+  }
+  .transactions td:nth-child(4)::before {
+    content: "Zapłacił · ";
+  }
+  .transactions td:nth-child(5)::before {
+    content: "Kwota · ";
+  }
+  .transactions .row-actions {
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
   .table-footer {
     padding-left: 18px;
     padding-right: 18px;
