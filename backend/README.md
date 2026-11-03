@@ -1,6 +1,6 @@
 # Expense Tracker — backend
 
-Backend wspólnych wydatków domowych: FastAPI, SQLAlchemy i PostgreSQL. Dostępne są `/health`, dokumentacja API, połączenie z bazą i migracja tabeli `households`. Konta, obsługa wydatków i frontend nie są jeszcze gotowe.
+Backend wspólnych wydatków: FastAPI, SQLAlchemy i PostgreSQL. Działają `/health`, grupy, uczestnicy i proste wydatki w groszach. Kont nie ma — patrz ryzyko w sekcji o telefonie.
 
 ## Pierwsze uruchomienie na nowym komputerze
 
@@ -115,6 +115,40 @@ Oczekiwany komunikat: `Application startup complete.` Aplikacja sprawdza połąc
 
 `/health` sprawdza samo API; nie odpytuje bazy przy każdym żądaniu. `--reload` służy do pracy lokalnej. Zatrzymanie API: `Ctrl+C`.
 
+Po migracji utwórz grupę startową. Polecenie jest idempotentne i nie dopisuje drugiej grupy, gdy jakakolwiek już istnieje. Świadomie nie robi tego sam start API, żeby proces serwera nie zmieniał danych przy każdym uruchomieniu testów i healthchecku.
+
+```powershell
+uv run --locked --python 3.14 python -m expense_tracker.bootstrap
+```
+
+Oczekiwany komunikat: `Utworzono grupę „Nasze gospodarstwo” i uczestnika „Ja”.` Przy powtórzeniu: `Grupa już istnieje — nic nie zmieniono.`
+
+## Uruchomienie i dostęp z telefonu
+
+Telefon i komputer są w tej samej sieci Wi-Fi. Publicznego hostingu nie ma. Konta są odłożone: [PRODUCT_SPEC.md](../PRODUCT_SPEC.md) przewiduje je wcześniej, a ten etap jest do testów jednej osoby w domu. Funkcje usług dostają identyfikator grupy i `AccessContext`. Sprawdzenie członkostwa ma trafić do `require_group`, gdy pojawi się zalogowany użytkownik. Dziś każdy w sieci lokalnej, kto zna adres, może czytać i zapisywać wydatki. Nie trzymaj tu danych, których nie powinny widzieć inne urządzenia w domu.
+
+Zostaw działające PostgreSQL, migracje i `bootstrap`. API słucha tylko lokalnie, a telefon rozmawia z Vite:
+
+```powershell
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000
+```
+
+W drugim oknie:
+
+```powershell
+cd ..\frontend
+npm ci
+npm run dev:lan
+```
+
+`npm run dev:lan` binduje Vite do `0.0.0.0:5173` i przekazuje `/api` do `127.0.0.1:8000`. Gdy Windows zapyta o zaporę, zezwól na sieć prywatną.
+
+```powershell
+ipconfig
+```
+
+Weź `Adres IPv4` karty Wi-Fi i na telefonie otwórz `http://<ten-adres>:5173`. `127.0.0.1` na telefonie nie wskazuje komputera.
+
 ### 8. Testy i jakość kodu
 
 W drugim terminalu, z katalogu `backend`:
@@ -137,6 +171,7 @@ docker compose up -d
 cd backend
 uv sync --locked --python 3.14
 uv run --locked --python 3.14 alembic upgrade head
+uv run --locked --python 3.14 python -m expense_tracker.bootstrap
 uv run --locked --python 3.14 uvicorn expense_tracker.main:app --reload
 ```
 

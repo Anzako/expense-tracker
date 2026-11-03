@@ -1,31 +1,33 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja: 2026-10-27.
+Aktualizacja: 2026-11-03.
+
+## Co jest w repozytorium
 
 - Repozytorium: https://github.com/Anzako/expense-tracker
-- Lokalizacja: C:\repos\expense-tracker
-- Gałąź main; commit 2b2395385699f50d89c95e6d63ec1ffad070c40d.
-- Środowisko backend\.venv przygotowane z istniejącym Pythonem 3.14.2.
-- Zależności odtworzone przez uv sync --locked --python ze wskazaniem interpretera Python314. uv.lock pozostaje bez zmian.
-- Testy: 1 passed. Ostrzeżenie biblioteki Starlette o przyszłej zmianie httpx w TestClient.
-- Ruff check: poprawny. Ruff format --check: 4 pliki poprawnie sformatowane.
-- Istnieją FastAPI, GET /health i dokumentacja API. PostgreSQL działa lokalnie w Dockerze; backend nie jest jeszcze połączony z bazą. Brak frontendu i CI.
-- VS Code: lokalne ustawienie interpretera backend/.venv/Scripts/python.exe w ignorowanym .vscode/settings.json.
-- Zainstalowano uv 0.13.6, Docker Desktop 4.97.0 i rozszerzenie Ruff. Logowanie Copilota pozostaje niezweryfikowane.
-- Docker zweryfikowany 2026-10-27 na podstawie wyników użytkownika: klient i Engine 29.9.2, Docker Compose v5.6.1. Serwer odpowiada; kontekst desktop-linux, silnik linux/amd64. Test `docker run --rm hello-world` zakończony poprawnie: pobrano obraz z Docker Hub i uruchomiono kontener.
-- PostgreSQL zweryfikowany 2026-10-27 na podstawie wyników użytkownika: obraz postgres:18, uruchomiona wersja 18.6 (Debian 18.6-1.pgdg13+2). `docker compose config --quiet` bez błędów, usługa db ma status Up, `SELECT version();` zakończone poprawnie.
-- Konfiguracja: compose.yaml; baza i użytkownik expense_tracker, port 127.0.0.1:5432, wolumen expense-tracker_postgres_data montowany w /var/lib/postgresql. Hasło w lokalnym .env ignorowanym przez Git. Nie sprawdzono jeszcze trwałości danych po odtworzeniu kontenera.
+- PostgreSQL przez Docker Compose (`compose.yaml`, obraz `postgres:18`). Backend łączy się z bazą (`expense_tracker.database`, hasło tylko w lokalnym `.env`).
+- Alembic: `c47dca04048e` tworzy `households`. `f3a8c1d4e6b2` zmienia tę tabelę w `groups` (bez kasowania wierszy) i dodaje `group_participants`, `categories` oraz `expenses`. Kwota wydatku to `total_minor` w groszach (`BIGINT`).
+- API: `GET /health` oraz `/api` — tworzenie i lista grup, dodawanie i lista uczestników, tworzenie, lista, filtr miesiąca, zmiana i usunięcie wydatków.
+- Pusta baza dostaje grupę „Nasze gospodarstwo” i uczestnika „Ja” poleceniem `python -m expense_tracker.bootstrap`. Polecenie można powtórzyć; nie dokłada drugiej grupy.
+- Frontend (React, TypeScript, Vite) czyta i zapisuje te dane. Adresy są względne (`/api`). `npm run dev:lan` nasłuchuje na `0.0.0.0:5173` i przekazuje `/api` do backendu na `127.0.0.1:8000`.
+- CI w `.github/workflows/ci.yml`: ruff, pytest na PostgreSQL 18 (osobna baza testowa), lint, format, testy i build frontendu. Hasło w workflow jest fikcyjne (`ci-test-password`).
 
-## Uruchomienie w terminalu PowerShell
+## Odchylenie od specyfikacji
 
-Z katalogu C:\repos\expense-tracker:
+[PRODUCT_SPEC.md](PRODUCT_SPEC.md) zakłada osobne konta już na tym etapie. Ich nie ma. Aplikacja jest do testów jednej osoby w domowym Wi-Fi. Usługi dostają identyfikator grupy i `AccessContext`; członkostwo ma być sprawdzane w `require_group`, gdy dojdzie logowanie. Do tego czasu każdy w sieci lokalnej może odczytać i zmienić dane. To jest opisane w [README](.README.md#uruchomienie-i-dostęp-z-telefonu).
 
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m uvicorn expense_tracker.main:app --reload
-```
+Poza zakresem zostają paragony, OCR, podział kosztów, salda, spłaty, role i hosting publiczny.
 
-API: http://127.0.0.1:8000/health
-Dokumentacja: http://127.0.0.1:8000/docs
+## Uruchomienie
 
-Przy ponownej synchronizacji przez uv wskazać Python 3.14 jawnie (`uv sync --locked --python 3.14`), ponieważ .python-version w repozytorium wskazuje 3.13. Nie zmieniano kodu aplikacji ani wymagań repozytorium.
+Instrukcja Windows/PowerShell, w tym telefon: [README](.README.md#uruchomienie-i-dostęp-z-telefonu) oraz [backend/README.md](backend/README.md).
+
+## Historia środowiska (2026-10-27)
+
+Zapis z tamtej daty, bez ponownej weryfikacji na komputerze właściciela:
+
+- Gałąź main była na commicie `2b2395385699f50d89c95e6d63ec1ffad070c40d`. Środowisko `backend\.venv` powstawało z Pythona 3.14.2 przy `.python-version` wskazującym 3.13.
+- Zależności: `uv sync --locked`. Wtedy testy konfiguracji przechodziły, ruff był czysty. Pojawiało się ostrzeżenie Starlette o przyszłej zmianie `httpx` w `TestClient` — nadal może wystąpić.
+- Docker Desktop 4.97.0 / Engine 29.2.1 wg ówczesnego zapisu użytkownika; później w statusie podano Engine 29.9.2 i Compose v5.6.1 oraz PostgreSQL 18.6 w kontenerze. Wolumen danych nazywa się `expense-tracker_postgres_data` tylko po `docker compose`; `docker compose down -v` usuwa dane.
+- VS Code: interpreter `backend/.venv/Scripts/python.exe` w ignorowanym `.vscode/settings.json`.
+- uv 0.13.6 był używany na tamtym komputerze. W CI wersja uv pochodzi z `astral-sh/setup-uv`.

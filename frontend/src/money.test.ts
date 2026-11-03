@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatMoney, parseAmount } from "./money.ts";
+import { formatMoney, minorToInput, parseAmount } from "./money.ts";
 
 test("parses decimal amounts exactly into integer minor units", () => {
   assert.equal(parseAmount("0,01"), 1);
@@ -24,6 +24,14 @@ test("rejects invalid, negative, zero and overly precise amounts", () => {
   ]) {
     assert.throws(() => parseAmount(value));
   }
+});
+
+test("formats grosze back into the amount field", () => {
+  assert.equal(minorToInput(1), "0,01");
+  assert.equal(minorToInput(100), "1,00");
+  assert.equal(minorToInput(1234), "12,34");
+  assert.throws(() => minorToInput(0));
+  assert.throws(() => minorToInput(1.5));
 });
 
 test("formats integer amounts without decimal money calculations", () => {

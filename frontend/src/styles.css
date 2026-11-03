@@ -913,6 +913,47 @@ form select {
   padding: 10px;
   border-radius: 6px;
 }
+.banner-error {
+  background: #fcf0e9;
+  border: 1px solid #f0d2c8;
+  color: #8d3a2c;
+  padding: 9px 15px;
+  border-radius: 8px;
+  font-size: 12px;
+  margin-bottom: 15px;
+}
+.loading-line {
+  margin: 0 0 12px;
+  color: #839087;
+  font-size: 12px;
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.row-actions .text-button {
+  padding: 8px 2px;
+  font-size: 11px;
+}
+.participant-add {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.participant-add label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+@media (max-width: 700px) {
+  .participant-add {
+    flex-wrap: wrap;
+  }
+  .participant-add .secondary {
+    width: 100%;
+  }
+}
 @media (min-width: 1550px) {
   .page-content {
     padding-top: 49px;

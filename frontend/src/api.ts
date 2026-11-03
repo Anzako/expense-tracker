@@ -1,0 +1,141 @@
+export type Group = {
+  id: string;
+  name: string;
+  kind: string;
+  currency: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Participant = {
+  id: string;
+  group_id: string;
+  display_name: string;
+  created_at: string;
+};
+
+export type ExpenseRecord = {
+  id: string;
+  group_id: string;
+  title: string;
+  total_minor: number;
+  purchase_date: string;
+  category: string;
+  payer_participant_id: string;
+  payer_display_name: string;
+  currency: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExpenseInput = {
+  title: string;
+  total_minor: number;
+  purchase_date: string;
+  category: string;
+  payer_participant_id: string;
+};
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) {
+      const messages = body.detail
+        .map((item) => {
+          if (item && typeof item === "object" && "msg" in item) {
+            return String(item.msg);
+          }
+          return "";
+        })
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join(" ");
+    }
+  } catch {
+    // Response body was empty or not JSON.
+  }
+  return "Serwer odrzucił żądanie.";
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, await errorMessage(response));
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export function listGroups(): Promise<Group[]> {
+  return request("/api/groups");
+}
+
+export function listParticipants(groupId: string): Promise<Participant[]> {
+  return request(`/api/groups/${groupId}/participants`);
+}
+
+export function createParticipant(
+  groupId: string,
+  displayName: string,
+): Promise<Participant> {
+  return request(`/api/groups/${groupId}/participants`, {
+    method: "POST",
+    body: JSON.stringify({ display_name: displayName }),
+  });
+}
+
+export function listExpenses(
+  groupId: string,
+  month: string,
+): Promise<ExpenseRecord[]> {
+  const params = new URLSearchParams({ month });
+  return request(`/api/groups/${groupId}/expenses?${params}`);
+}
+
+export function createExpense(
+  groupId: string,
+  payload: ExpenseInput,
+): Promise<ExpenseRecord> {
+  return request(`/api/groups/${groupId}/expenses`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateExpense(
+  groupId: string,
+  expenseId: string,
+  payload: ExpenseInput,
+): Promise<ExpenseRecord> {
+  return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteExpense(
+  groupId: string,
+  expenseId: string,
+): Promise<void> {
+  return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
+    method: "DELETE",
+  });
+}
