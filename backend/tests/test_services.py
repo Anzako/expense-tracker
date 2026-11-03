@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext
 from expense_tracker.errors import InvalidData, NotFound
-from expense_tracker.models import Category
+from expense_tracker.models import Category, Expense
 from expense_tracker.schemas import ExpenseWrite, GroupCreate, ParticipantCreate
 from expense_tracker.services import (
     add_participant,
@@ -166,6 +166,65 @@ def test_unknown_category_future_date_and_missing_rows(db_session: Session) -> N
         list_expenses(db_session, uuid4(), AccessContext(), None)
     with pytest.raises(InvalidData):
         list_expenses(db_session, group.id, AccessContext(), "2026-13")
+
+
+def test_retired_participant_cannot_pay_and_is_hidden(db_session: Session) -> None:
+    group = _group(db_session)
+    payer = _participant(db_session, group.id)
+    payer.retired_at = datetime.now(UTC)
+    db_session.flush()
+
+    assert list_participants(db_session, group.id, AccessContext()) == []
+    with pytest.raises(InvalidData):
+        _expense(db_session, group.id, payer.id)
+
+
+def test_inactive_category_is_rejected(db_session: Session) -> None:
+    group = _group(db_session)
+    payer = _participant(db_session, group.id)
+    category = db_session.scalar(select(Category).where(Category.name == "Transport"))
+    assert category is not None
+    category.is_active = False
+    db_session.flush()
+
+    with pytest.raises(InvalidData):
+        _expense(db_session, group.id, payer.id, category="Transport")
+
+
+def test_month_bounds_include_the_last_day_only(db_session: Session) -> None:
+    group = _group(db_session)
+    payer = _participant(db_session, group.id)
+    category_id = db_session.scalar(
+        select(Category.id).where(Category.name == "Pozostałe")
+    )
+    for title, day in (
+        ("koniec-roku", date(2026, 12, 31)),
+        ("nowy-rok", date(2027, 1, 1)),
+        ("koniec-lutego", date(2024, 2, 29)),
+        ("marzec", date(2024, 3, 1)),
+    ):
+        db_session.add(
+            Expense(
+                group_id=group.id,
+                payer_participant_id=payer.id,
+                category_id=category_id,
+                title=title,
+                purchase_date=day,
+                total_minor=100,
+            )
+        )
+    db_session.flush()
+
+    def titles(month: str) -> list[str]:
+        return [
+            item.title
+            for item in list_expenses(db_session, group.id, AccessContext(), month)
+        ]
+
+    assert titles("2026-12") == ["koniec-roku"]
+    assert titles("2027-01") == ["nowy-rok"]
+    assert titles("2024-02") == ["koniec-lutego"]
+    assert titles("2024-03") == ["marzec"]
 
 
 def test_database_rejects_blank_name_and_zero_amount(db_session: Session) -> None:
