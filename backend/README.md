@@ -1,6 +1,6 @@
 # Expense Tracker — backend
 
-Backend wspólnych wydatków domowych: FastAPI, SQLAlchemy i PostgreSQL. Dostępne są `/health`, dokumentacja API, połączenie z bazą i migracja tabeli `households`. Konta, obsługa wydatków i frontend nie są jeszcze gotowe.
+Backend wspólnych wydatków: FastAPI, SQLAlchemy i PostgreSQL. Działają `/health`, grupy, uczestnicy i proste wydatki w groszach. Kont nie ma — patrz ryzyko w sekcji o telefonie.
 
 ## Pierwsze uruchomienie na nowym komputerze
 
@@ -13,6 +13,7 @@ Zainstaluj:
 - Git — pobieranie i aktualizacja kodu.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) — zarządzanie Pythonem i zależnościami.
 - [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) z kontenerami Linux i Docker Compose. Wykonaj wymagane przez instalator kroki WSL 2 i ewentualny restart Windows.
+- Node.js 24 LTS (wraz z npm) — ekran w przeglądarce i na telefonie.
 - Opcjonalnie VS Code do edycji plików.
 
 Nie trzeba osobno instalować PostgreSQL ani klienta `psql` w Windows. Python może zostać pobrany przez uv. Uruchom Docker Desktop, poczekaj na start silnika i w nowym terminalu sprawdź:
@@ -20,10 +21,13 @@ Nie trzeba osobno instalować PostgreSQL ani klienta `psql` w Windows. Python mo
 ```powershell
 git --version
 uv --version
+node --version
 docker version
 docker compose version
 docker run --rm hello-world
 ```
+
+`node --version` powinno pokazać wersję 24.
 
 `docker version` powinno pokazać sekcje `Client` i `Server`; ostatnie polecenie — `Hello from Docker!`.
 
@@ -99,21 +103,46 @@ uv run --locked --python 3.14 alembic check
 
 Na nowym komputerze **nie wykonuj `alembic init` ani `alembic revision --autogenerate`**. Używaj istniejących migracji; nowe generuje się dopiero przy zmianach modeli i przegląda przed zastosowaniem.
 
-### 7. Uruchomienie API
+### 7. Grupa startowa, potem API
 
-Z katalogu `backend`:
+Z katalogu `backend` (jesteś w nim po kroku 5). Najpierw bootstrap, dopiero potem uvicorn. Uvicorn zajmuje to okno aż do `Ctrl+C`, więc nic wpisanego pod nim w tym samym oknie się nie wykona.
 
 ```powershell
-uv run --locked --python 3.14 uvicorn expense_tracker.main:app --reload
+uv run --locked --python 3.14 python -m expense_tracker.bootstrap
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000
 ```
 
-Oczekiwany komunikat: `Application startup complete.` Aplikacja sprawdza połączenie z bazą przy starcie, więc PostgreSQL musi działać.
+Bootstrap jest idempotentny. Na pustej bazie dopisuje grupę „Nasze gospodarstwo” i uczestnika „Ja”. Po migracji starego `households` bez aktywnych uczestników dopisuje tylko „Ja” i nie zmienia nazwy grupy. Komunikat, gdy coś dopisał: `Dopisano brakującą grupę albo uczestnika „Ja”.` Gdy grupa i aktywny uczestnik już są: `Grupa i aktywny uczestnik już są — nic nie zmieniono.` Start API sam niczego nie dopisuje.
+
+Oczekiwany komunikat uvicorn: `Application startup complete.` Połączenie z bazą jest sprawdzane przy starcie, więc wcześniej `pg_isready` z kroku 4 musi zwrócić `accepting connections`.
 
 - API: <http://127.0.0.1:8000/health> — oczekiwane `{"status":"ok"}`.
 - Dokumentacja Swagger UI: <http://127.0.0.1:8000/docs>.
 - OpenAPI: <http://127.0.0.1:8000/openapi.json>.
 
-`/health` sprawdza samo API; nie odpytuje bazy przy każdym żądaniu. `--reload` służy do pracy lokalnej. Zatrzymanie API: `Ctrl+C`.
+`/health` sprawdza samo API i nie odpytuje bazy przy każdym żądaniu. Gdy PostgreSQL przestanie działać już po starcie procesu, `/health` nadal zwraca `{"status":"ok"}`. Żądania `/api` wtedy się nie udają. Zatrzymanie API: `Ctrl+C`.
+
+## Uruchomienie i dostęp z telefonu
+
+Telefon i komputer są w tej samej sieci Wi-Fi. Publicznego hostingu nie ma. Konta są odłożone: [PRODUCT_SPEC.md](../PRODUCT_SPEC.md) przewiduje je wcześniej, a ten etap jest do testów jednej osoby w domu. Funkcje usług dostają identyfikator grupy i `AccessContext`. Sprawdzenie członkostwa ma trafić do `require_group`, gdy pojawi się zalogowany użytkownik. Dziś każdy w sieci lokalnej, kto zna adres, może czytać i zapisywać wydatki. Nie trzymaj tu danych, których nie powinny widzieć inne urządzenia w domu.
+
+Zostaw działające PostgreSQL, migracje, `bootstrap` i uvicorn z kroku 7. To okno jest w katalogu `backend`. API słucha tylko lokalnie, a telefon rozmawia z Vite.
+
+Otwórz drugie okno PowerShell. Najpierw przejdź do katalogu repozytorium (tam jest `compose.yaml` i plik o nazwie `.README.md`), a potem:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev:lan
+```
+
+`npm run dev:lan` binduje Vite do `0.0.0.0:5173` i przekazuje `/api` do `127.0.0.1:8000`. Gdy Windows zapyta o zaporę, zezwól na sieć prywatną.
+
+```powershell
+ipconfig
+```
+
+Weź `Adres IPv4` karty Wi-Fi i na telefonie otwórz `http://<ten-adres>:5173`. `127.0.0.1` na telefonie nie wskazuje komputera.
 
 ### 8. Testy i jakość kodu
 
@@ -134,17 +163,29 @@ Uruchom Docker Desktop. Z głównego katalogu projektu, po sprawdzeniu i zapisan
 ```powershell
 git pull --ff-only
 docker compose up -d
-cd backend
+docker compose exec db pg_isready -U expense_tracker -d expense_tracker
+Set-Location backend
 uv sync --locked --python 3.14
 uv run --locked --python 3.14 alembic upgrade head
-uv run --locked --python 3.14 uvicorn expense_tracker.main:app --reload
+uv run --locked --python 3.14 python -m expense_tracker.bootstrap
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000
 ```
 
-Przed zmianą struktury bazy zatrzymaj działające API. Gdy baza dopiero się inicjalizuje, sprawdź jej gotowość jak w kroku 4 przed wykonaniem migracji.
+`pg_isready` ma wypisać `accepting connections`. Uvicorn zostaje na pierwszym planie.
 
-Po pracy zatrzymaj API przez `Ctrl+C`, a z głównego katalogu projektu:
+Drugie okno: przejdź do katalogu repozytorium (plik `.README.md` leży obok `compose.yaml`), potem:
 
 ```powershell
+Set-Location frontend
+npm run dev:lan
+```
+
+Przed zmianą struktury bazy zatrzymaj działające API. Gdy baza dopiero się inicjalizuje, powtórz `pg_isready` zanim wykonasz migrację.
+
+Po pracy zatrzymaj API i Vite przez `Ctrl+C`. Okno API jest w `backend`, więc przed zatrzymaniem bazy:
+
+```powershell
+Set-Location ..
 docker compose stop
 ```
 
@@ -170,4 +211,11 @@ Zasady architektury, autoryzacji i pracy z kwotami: [AGENTS.md](../AGENTS.md).
 
 
 ## Przeglądanie bazy danych
- - docker compose exec db psql -U expense_tracker -d expense_tracker -otwiera terminal bazy danych
+
+Z głównego katalogu repozytorium, gdy kontener działa i `pg_isready` zwraca `accepting connections`:
+
+```powershell
+docker compose exec db psql -U expense_tracker -d expense_tracker
+```
+
+Polecenie otwiera terminal bazy. Wyjście: `\q`.

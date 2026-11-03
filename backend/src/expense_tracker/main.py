@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from expense_tracker.api import router
 from expense_tracker.config import Settings
 from expense_tracker.database import create_database_engine
 
@@ -25,9 +26,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="Expense Tracker API",
     version="0.1.0",
-    description="API do zarządzania wspólnymi wydatkami domowymi.",
+    description=(
+        "API wspólnych wydatków. Ten etap nie ma kont: "
+        "osoba w sieci lokalnej może odczytać i zmienić dane grupy."
+    ),
     lifespan=lifespan,
 )
+app.include_router(router)
 
 
 @app.get("/health", tags=["Health"])

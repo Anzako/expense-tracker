@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { formatMoney, parseAmount } from "./money";
+import {
+  ApiError,
+  createExpense,
+  createParticipant,
+  deleteExpense,
+  listExpenses,
+  listGroups,
+  listParticipants,
+  updateExpense,
+} from "./api";
+import type { ExpenseInput, Group, Participant } from "./api";
+import { formatMoney, minorToInput, parseAmount } from "./money";
 
 const categories = [
   { name: "Zakupy spożywcze", color: "#236c56", icon: "bag" },
@@ -9,76 +20,64 @@ const categories = [
   { name: "Przyjemności", color: "#b7aed1", icon: "cup" },
   { name: "Pozostałe", color: "#9baeb6", icon: "dots" },
 ] as const;
-type Category = (typeof categories)[number]["name"];
 type Expense = {
   id: string;
   title: string;
   amount: number;
-  category: Category;
+  category: string;
   date: string;
-  payer: "Ja" | "Druga osoba";
+  payer: string;
+  payerId: string;
 };
-const today = new Date();
-const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-const currentMonth = localDate.slice(0, 7);
-const sample: Expense[] = [
-  {
-    id: "1",
-    title: "Zakupy na cały tydzień",
-    amount: 24890,
-    category: "Zakupy spożywcze",
-    date: `${currentMonth}-01`,
-    payer: "Ja",
-  },
-  {
-    id: "2",
-    title: "Czynsz i opłaty",
-    amount: 185000,
-    category: "Dom i rachunki",
-    date: `${currentMonth}-01`,
-    payer: "Druga osoba",
-  },
-  {
-    id: "3",
-    title: "Bilety komunikacji",
-    amount: 11000,
-    category: "Transport",
-    date: `${currentMonth}-01`,
-    payer: "Ja",
-  },
-  {
-    id: "4",
-    title: "Kawa i coś słodkiego",
-    amount: 4250,
-    category: "Przyjemności",
-    date: localDate,
-    payer: "Druga osoba",
-  },
-  {
-    id: "5",
-    title: "Świeże warzywa i owoce",
-    amount: 6740,
-    category: "Zakupy spożywcze",
-    date: localDate,
-    payer: "Ja",
-  },
-  {
-    id: "6",
-    title: "Internet",
-    amount: 6900,
-    category: "Dom i rachunki",
-    date: `${currentMonth}-01`,
-    payer: "Ja",
-  },
-  {
-    id: "7",
-    title: "Wieczór w kinie",
-    amount: 7800,
-    category: "Przyjemności",
-    date: `${currentMonth}-01`,
-    payer: "Druga osoba",
-  },
-];
+function formatLocalDate(day: Date): string {
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
+function polishPhrase(
+  count: number,
+  one: string,
+  few: string,
+  many: string,
+): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (count === 1) return `1 ${one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return `${count} ${few}`;
+  }
+  return `${count} ${many}`;
+}
+
+function categoryMeta(name: string) {
+  return (
+    categories.find((item) => item.name === name) ?? {
+      name,
+      color: "#9baeb6",
+      icon: "dots",
+    }
+  );
+}
+
+function peopleLabel(count: number): string {
+  return polishPhrase(count, "osoba", "osoby", "osób");
+}
+
+function showMoney(amount: number): string {
+  try {
+    return formatMoney(amount);
+  } catch {
+    return "—";
+  }
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message === "Failed to fetch") {
+    return "Brak połączenia z API. Uruchom backend na tym komputerze.";
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return "Nie udało się połączyć z serwerem.";
+}
 
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
@@ -169,38 +168,92 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 function ExpenseForm({
+  participants,
+  initial,
   onClose,
   onSave,
+  onAddParticipant,
+  unavailableMessage,
 }: {
+  participants: Participant[];
+  initial: Expense | null;
   onClose: () => void;
-  onSave: (expense: Expense) => void;
+  onSave: (expense: ExpenseInput) => Promise<void>;
+  onAddParticipant: (name: string) => Promise<Participant>;
+  unavailableMessage: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const busy = useRef(false);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const localDate = formatLocalDate(new Date());
+  const [newName, setNewName] = useState("");
+  const [payerId, setPayerId] = useState(
+    initial?.payerId ?? participants[0]?.id ?? "",
+  );
   useEffect(() => {
-    ref.current?.showModal();
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
   }, []);
-  function submit(event: FormEvent<HTMLFormElement>) {
+  function beginWork(): boolean {
+    if (busy.current) return false;
+    busy.current = true;
+    setSaving(true);
+    return true;
+  }
+  function endWork() {
+    busy.current = false;
+    setSaving(false);
+  }
+  async function addPerson() {
+    const name = newName.trim();
+    if (!name) {
+      setError("Podaj imię uczestnika.");
+      return;
+    }
+    if (!beginWork()) return;
+    try {
+      const created = await onAddParticipant(name);
+      setPayerId(created.id);
+      setNewName("");
+      setError("");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      endWork();
+    }
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!beginWork()) return;
     const data = new FormData(event.currentTarget);
+    const today = formatLocalDate(new Date());
     try {
       const title = String(data.get("title")).trim();
       if (!title) throw new Error("Podaj nazwę wydatku.");
       const date = String(data.get("date"));
-      if (!date || date > localDate)
+      if (!date || date > today) {
         throw new Error("Wybierz datę nie późniejszą niż dzisiaj.");
+      }
+      if (!payerId) {
+        throw new Error(
+          unavailableMessage ||
+            "W tej grupie nie ma uczestnika. Dodaj osobę albo uruchom polecenie bootstrap.",
+        );
+      }
       const amount = parseAmount(String(data.get("amount")));
-      onSave({
-        id: crypto.randomUUID(),
+      await onSave({
         title,
-        amount,
-        date,
-        category: String(data.get("category")) as Category,
-        payer: String(data.get("payer")) as Expense["payer"],
+        total_minor: amount,
+        purchase_date: date,
+        category: String(data.get("category")),
+        payer_participant_id: payerId,
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sprawdź dane wydatku.");
+      setError(errorText(err));
+    } finally {
+      endWork();
     }
   }
   return (
@@ -208,26 +261,30 @@ function ExpenseForm({
       <div className="dialog-heading">
         <div>
           <span className="eyebrow">MAŁY KROK, WIĘCEJ PORZĄDKU</span>
-          <h2 id="form-title">Dodaj wydatek</h2>
+          <h2 id="form-title">
+            {initial ? "Popraw wydatek" : "Dodaj wydatek"}
+          </h2>
         </div>
         <button
           className="icon-button"
           onClick={onClose}
           aria-label="Zamknij formularz"
+          type="button"
         >
           <Icon name="close" />
         </button>
       </div>
       <p className="muted">
-        Wersja demo — wpis pozostanie do odświeżenia strony.
+        Kwota zapisze się w bazie na tym komputerze i zostanie po odświeżeniu.
       </p>
-      <form onSubmit={submit}>
+      <form onSubmit={(event) => void submit(event)}>
         <label>
           Nazwa wydatku
           <input
             name="title"
             placeholder="np. Zakupy na kolację"
-            maxLength={100}
+            maxLength={200}
+            defaultValue={initial?.title}
             required
             autoFocus
           />
@@ -239,6 +296,7 @@ function ExpenseForm({
               name="amount"
               inputMode="decimal"
               placeholder="0,00"
+              defaultValue={initial ? minorToInput(initial.amount) : undefined}
               required
             />
           </label>
@@ -247,7 +305,7 @@ function ExpenseForm({
             <input
               name="date"
               type="date"
-              defaultValue={localDate}
+              defaultValue={initial?.date ?? localDate}
               max={localDate}
               required
             />
@@ -255,19 +313,46 @@ function ExpenseForm({
         </div>
         <label>
           Kategoria
-          <select name="category">
-            {categories.map((c) => (
-              <option key={c.name}>{c.name}</option>
+          <select name="category" defaultValue={initial?.category}>
+            {categories.map((item) => (
+              <option key={item.name}>{item.name}</option>
             ))}
           </select>
         </label>
         <label>
           Kto zapłacił?
-          <select name="payer">
-            <option>Ja</option>
-            <option>Druga osoba</option>
+          <select
+            name="payer"
+            value={payerId}
+            onChange={(event) => setPayerId(event.target.value)}
+          >
+            {participants.length === 0 && <option value="">Brak osób</option>}
+            {participants.map((person) => (
+              <option key={person.id} value={person.id}>
+                {person.display_name}
+              </option>
+            ))}
           </select>
         </label>
+        <div className="participant-add">
+          <label>
+            Nowa osoba
+            <input
+              value={newName}
+              onChange={(event) => setNewName(event.target.value)}
+              maxLength={100}
+              placeholder="np. Gabi"
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void addPerson()}
+            disabled={saving}
+          >
+            Dodaj osobę
+          </button>
+        </div>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -277,8 +362,9 @@ function ExpenseForm({
           <button type="button" className="secondary" onClick={onClose}>
             Anuluj
           </button>
-          <button className="primary" type="submit">
-            Dodaj do wersji demo <Icon name="plus" size={17} />
+          <button className="primary" type="submit" disabled={saving}>
+            {initial ? "Zapisz zmiany" : "Zapisz wydatek"}{" "}
+            <Icon name="plus" size={17} />
           </button>
         </div>
       </form>
@@ -287,13 +373,110 @@ function ExpenseForm({
 }
 
 export default function App() {
-  const [expenses, setExpenses] = useState<Expense[]>(sample);
+  const [group, setGroup] = useState<Group | null>(null);
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [page, setPage] = useState<"overview" | "expenses">("overview");
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(() =>
+    formatLocalDate(new Date()).slice(0, 7),
+  );
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Expense | null>(null);
   const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    listGroups()
+      .then(async (groups) => {
+        if (cancelled) return;
+        if (groups.length === 0) {
+          setError(
+            "Brak grupy. W katalogu backend uruchom: uv run python -m expense_tracker.bootstrap",
+          );
+          setLoading(false);
+          return;
+        }
+        const current = groups[0];
+        const people = await listParticipants(current.id);
+        if (cancelled) return;
+        setGroup(current);
+        setParticipants(people);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(errorText(err));
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!group) return;
+    let cancelled = false;
+    setLoading(true);
+    listExpenses(group.id, month)
+      .then((rows) => {
+        if (cancelled) return;
+        setExpenses(
+          rows.map((row) => ({
+            id: row.id,
+            title: row.title,
+            amount: row.total_minor,
+            category: row.category,
+            date: row.purchase_date,
+            payer: row.payer_display_name,
+            payerId: row.payer_participant_id,
+          })),
+        );
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(errorText(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [group, month, reloadToken]);
+  async function saveExpense(payload: ExpenseInput) {
+    if (!group) throw new Error("Brak grupy.");
+    if (editing) {
+      await updateExpense(group.id, editing.id, payload);
+      setNotice(`Zapisano „${payload.title}”.`);
+    } else {
+      await createExpense(group.id, payload);
+      setNotice(`Dodano „${payload.title}”.`);
+    }
+    setMonth(payload.purchase_date.slice(0, 7));
+    setCategory("all");
+    setQuery("");
+    setReloadToken((value) => value + 1);
+  }
+  async function addParticipant(name: string) {
+    if (!group) throw new Error("Brak grupy.");
+    const created = await createParticipant(group.id, name);
+    setParticipants((current) => [...current, created]);
+    return created;
+  }
+  async function removeExpense(expense: Expense) {
+    if (!group) return;
+    if (!window.confirm(`Usunąć „${expense.title}”?`)) return;
+    try {
+      await deleteExpense(group.id, expense.id);
+      setNotice(`Usunięto „${expense.title}”.`);
+      setReloadToken((value) => value + 1);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
   const monthly = expenses.filter((e) => e.date.startsWith(month));
   const total = monthly.reduce((sum, e) => sum + e.amount, 0);
   const paidByMe = monthly
@@ -329,18 +512,11 @@ export default function App() {
         year: "numeric",
       })
     : "Wybierz miesiąc";
-  const months = [
-    ...new Set([
-      currentMonth,
-      ...expenses.map((e) => e.date.slice(0, 7)),
-      ...[1, 2].map((offset) => {
-        const d = new Date(today.getFullYear(), today.getMonth() - offset, 1);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      }),
-    ]),
-  ]
-    .sort()
-    .reverse();
+  const noParticipantMessage =
+    participants.length === 0
+      ? error ||
+        "W tej grupie nie ma uczestnika. Dodaj osobę w formularzu albo uruchom polecenie bootstrap."
+      : "";
   function navigate(next: "overview" | "expenses") {
     setPage(next);
     setCategory("all");
@@ -369,8 +545,8 @@ export default function App() {
             <Icon name="people" />
           </span>
           <div>
-            <strong>Nasze gospodarstwo</strong>
-            <span>Przykład · 2 osoby</span>
+            <strong>{group?.name ?? "Grupa"}</strong>
+            <span>{peopleLabel(participants.length)}</span>
           </div>
           <span className="status-dot" />
         </div>
@@ -400,18 +576,18 @@ export default function App() {
           <span className="avatar">TY</span>
           <div>
             <strong>Twoja przestrzeń</strong>
-            <span>Wersja demonstracyjna</span>
+            <span>Sieć lokalna</span>
           </div>
         </div>
       </aside>
       <main>
         <header className="topbar">
           <div className="breadcrumb">
-            Nasze gospodarstwo <Icon name="arrow" size={13} />
+            {group?.name ?? "Grupa"} <Icon name="arrow" size={13} />
             <strong>{page === "overview" ? "Przegląd" : "Wydatki"}</strong>
           </div>
           <span className="demo-pill">
-            <span /> TRYB DEMO
+            <span /> SIEĆ LOKALNA
           </span>
         </header>
         <div className="page-content">
@@ -427,7 +603,13 @@ export default function App() {
               </h1>
               <p>Wasze wydatki, jeden przejrzysty widok.</p>
             </div>
-            <button className="primary" onClick={() => setShowForm(true)}>
+            <button
+              className="primary"
+              onClick={() => {
+                setEditing(null);
+                setShowForm(true);
+              }}
+            >
               <Icon name="plus" size={19} />
               Dodaj wydatek
             </button>
@@ -440,18 +622,30 @@ export default function App() {
             </div>
             <label className="month-select">
               <span className="sr-only">Wybierz miesiąc</span>
-              <select value={month} onChange={(e) => setMonth(e.target.value)}>
-                {months.map((m) => (
-                  <option key={m} value={m}>
-                    {new Date(`${m}-01T12:00:00`).toLocaleDateString("pl-PL", {
-                      month: "long",
-                      year: "numeric",
-                    })}
-                  </option>
-                ))}
-              </select>
+              <input
+                type="month"
+                value={month}
+                onChange={(event) => {
+                  if (event.target.value) setMonth(event.target.value);
+                }}
+              />
             </label>
           </div>
+          {error && (
+            <div className="banner-error" role="alert">
+              {error}
+            </div>
+          )}
+          {!loading && group && !error && participants.length === 0 && (
+            <div className="banner-error" role="status">
+              {noParticipantMessage}
+            </div>
+          )}
+          {loading && (
+            <p className="loading-line" role="status">
+              Wczytywanie wydatków…
+            </p>
+          )}
           {notice && (
             <div className="notice" role="status">
               {notice}
@@ -470,10 +664,15 @@ export default function App() {
                 <span>Łączne wydatki</span>
                 <Icon name="wallet" />
               </div>
-              <strong className="stat-value">{formatMoney(total)}</strong>
+              <strong className="stat-value">{showMoney(total)}</strong>
               <div className="stat-foot">
                 <span className="light-dot" />
-                {monthly.length} {monthly.length === 1 ? "wydatek" : "wydatków"}{" "}
+                {polishPhrase(
+                  monthly.length,
+                  "wydatek",
+                  "wydatki",
+                  "wydatków",
+                )}{" "}
                 w tym miesiącu
               </div>
               <div className="card-decoration" />
@@ -488,7 +687,7 @@ export default function App() {
               <strong
                 className={`stat-value ${remaining < 0 ? "negative" : ""}`}
               >
-                {formatMoney(remaining)}
+                {showMoney(remaining)}
               </strong>
               <div className="budget-track">
                 <span
@@ -496,7 +695,7 @@ export default function App() {
                 />
               </div>
               <div className="stat-foot">
-                Budżet przykładowy: {formatMoney(budget)}
+                Budżet przykładowy: {showMoney(budget)}
               </div>
             </article>
             <article className="stat-card">
@@ -506,7 +705,7 @@ export default function App() {
                   <Icon name="people" size={19} />
                 </span>
               </div>
-              <strong className="stat-value">{formatMoney(paidByMe)}</strong>
+              <strong className="stat-value">{showMoney(paidByMe)}</strong>
               <div className="stat-foot">
                 <span className="small-avatar">TY</span>Opłacone przez „Ja” ·
                 bez rozliczenia
@@ -534,11 +733,11 @@ export default function App() {
                         : "#edf0eb",
                     }}
                     role="img"
-                    aria-label={`Wykres kategorii. Łącznie ${formatMoney(total)}`}
+                    aria-label={`Wykres kategorii. Łącznie ${showMoney(total)}`}
                   >
                     <div>
                       <span>Łącznie</span>
-                      <strong>{formatMoney(total)}</strong>
+                      <strong>{showMoney(total)}</strong>
                       <small>w tym miesiącu</small>
                     </div>
                   </div>
@@ -556,7 +755,7 @@ export default function App() {
                           style={{ background: c.color }}
                         />
                         <span>{c.name}</span>
-                        <strong>{formatMoney(c.total)}</strong>
+                        <strong>{showMoney(c.total)}</strong>
                       </button>
                     ))}
                   </div>
@@ -636,14 +835,13 @@ export default function App() {
                     <th>DATA</th>
                     <th>KTO ZAPŁACIŁ</th>
                     <th className="amount-cell">KWOTA</th>
+                    <th className="amount-cell">AKCJE</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(page === "overview" ? visible.slice(0, 5) : visible).map(
                     (expense) => {
-                      const c = categories.find(
-                        (c) => c.name === expense.category,
-                      )!;
+                      const c = categoryMeta(expense.category);
                       return (
                         <tr key={expense.id}>
                           <td>
@@ -677,12 +875,35 @@ export default function App() {
                             <span
                               className={`payer-avatar ${expense.payer === "Ja" ? "" : "other"}`}
                             >
-                              {expense.payer === "Ja" ? "TY" : "2"}
+                              {expense.payer === "Ja"
+                                ? "TY"
+                                : expense.payer.slice(0, 2).toUpperCase()}
                             </span>
                             <span className="payer-name">{expense.payer}</span>
                           </td>
                           <td className="amount-cell">
-                            <strong>{formatMoney(expense.amount)}</strong>
+                            <strong>{showMoney(expense.amount)}</strong>
+                          </td>
+                          <td className="amount-cell">
+                            <div className="row-actions">
+                              <button
+                                type="button"
+                                className="text-button"
+                                onClick={() => {
+                                  setEditing(expense);
+                                  setShowForm(true);
+                                }}
+                              >
+                                Edytuj
+                              </button>
+                              <button
+                                type="button"
+                                className="text-button"
+                                onClick={() => void removeExpense(expense)}
+                              >
+                                Usuń
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -710,7 +931,13 @@ export default function App() {
               </div>
             )}
             <div className="table-footer">
-              {visible.length} pasujących wydatków<span>Kwoty w PLN</span>
+              {polishPhrase(
+                visible.length,
+                "pasujący wydatek",
+                "pasujące wydatki",
+                "pasujących wydatków",
+              )}
+              <span>Kwoty w PLN</span>
             </div>
           </section>
           <footer className="page-footer">
@@ -718,20 +945,22 @@ export default function App() {
               <Icon name="leaf" size={15} /> Mniej liczenia. Więcej wspólnego
               życia.
             </span>
-            <span>Dane przykładowe · Zmiany znikną po odświeżeniu</span>
+            <span>Zapis w PostgreSQL na tym komputerze</span>
           </footer>
         </div>
       </main>
       {showForm && (
         <ExpenseForm
-          onClose={() => setShowForm(false)}
-          onSave={(expense) => {
-            setExpenses((previous) => [expense, ...previous]);
-            setMonth(expense.date.slice(0, 7));
-            setCategory("all");
-            setQuery("");
-            setNotice(`Dodano „${expense.title}” do wersji demonstracyjnej.`);
+          key={editing?.id ?? "new"}
+          participants={participants}
+          initial={editing}
+          onClose={() => {
+            setShowForm(false);
+            setEditing(null);
           }}
+          onSave={saveExpense}
+          onAddParticipant={addParticipant}
+          unavailableMessage={noParticipantMessage}
         />
       )}
     </div>

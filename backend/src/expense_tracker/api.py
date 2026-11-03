@@ -1,0 +1,138 @@
+from collections.abc import Callable
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy.orm import Session
+
+from expense_tracker.access import AccessContext, get_access_context
+from expense_tracker.dependencies import commit_session, get_session
+from expense_tracker.errors import InvalidData, NotFound
+from expense_tracker.models import Group, GroupParticipant
+from expense_tracker.schemas import (
+    ExpenseRead,
+    ExpenseWrite,
+    GroupCreate,
+    GroupRead,
+    ParticipantCreate,
+    ParticipantRead,
+)
+from expense_tracker.services import (
+    add_participant,
+    create_expense,
+    create_group,
+    delete_expense,
+    list_expenses,
+    list_groups,
+    list_participants,
+    update_expense,
+)
+
+router = APIRouter(prefix="/api")
+session_dependency = Depends(get_session)
+access_dependency = Depends(get_access_context)
+
+
+def _call[T](action: Callable[[], T]) -> T:
+    try:
+        return action()
+    except NotFound as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    except InvalidData as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+
+
+@router.get("/groups", response_model=list[GroupRead])
+def get_groups(
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> list[Group]:
+    return list_groups(session, access)
+
+
+@router.post("/groups", response_model=GroupRead, status_code=201)
+def post_group(
+    payload: GroupCreate,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> Group:
+    group = create_group(session, payload, access)
+    commit_session(session)
+    return group
+
+
+@router.get("/groups/{group_id}/participants", response_model=list[ParticipantRead])
+def get_participants(
+    group_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> list[GroupParticipant]:
+    return _call(lambda: list_participants(session, group_id, access))
+
+
+@router.post(
+    "/groups/{group_id}/participants",
+    response_model=ParticipantRead,
+    status_code=201,
+)
+def post_participant(
+    group_id: UUID,
+    payload: ParticipantCreate,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> GroupParticipant:
+    participant = _call(lambda: add_participant(session, group_id, payload, access))
+    commit_session(session)
+    return participant
+
+
+@router.get("/groups/{group_id}/expenses", response_model=list[ExpenseRead])
+def get_expenses(
+    group_id: UUID,
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> list[ExpenseRead]:
+    return _call(lambda: list_expenses(session, group_id, access, month))
+
+
+@router.post(
+    "/groups/{group_id}/expenses",
+    response_model=ExpenseRead,
+    status_code=201,
+)
+def post_expense(
+    group_id: UUID,
+    payload: ExpenseWrite,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> ExpenseRead:
+    expense = _call(lambda: create_expense(session, group_id, payload, access))
+    commit_session(session)
+    return expense
+
+
+@router.put("/groups/{group_id}/expenses/{expense_id}", response_model=ExpenseRead)
+def put_expense(
+    group_id: UUID,
+    expense_id: UUID,
+    payload: ExpenseWrite,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> ExpenseRead:
+    expense = _call(
+        lambda: update_expense(session, group_id, expense_id, payload, access)
+    )
+    commit_session(session)
+    return expense
+
+
+@router.delete("/groups/{group_id}/expenses/{expense_id}", status_code=204)
+def remove_expense(
+    group_id: UUID,
+    expense_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> Response:
+    _call(lambda: delete_expense(session, group_id, expense_id, access))
+    commit_session(session)
+    return Response(status_code=204)

@@ -1,20 +1,32 @@
 # Expense Tracker — frontend
 
-Pierwszy interaktywny ekran aplikacji w React, TypeScript i Vite. To lokalna wersja demonstracyjna: przykładowe transakcje i budżet, podsumowanie miesiąca, wykres kategorii, wyszukiwanie, filtrowanie i formularz dodawania wydatku.
+Ekran wydatków w React, TypeScript i Vite. Kwoty są zapisywane przez API w PostgreSQL i zostają po odświeżeniu. Budżet na pasku nadal jest przykładową stałą, nie saldem grupy.
 
 ## Uruchomienie
 
 Zainstaluj Node.js 24 LTS (wraz z npm). Z głównego katalogu repozytorium:
 
 ```powershell
-cd frontend
+Set-Location frontend
 npm ci
 npm run dev
 ```
 
-Otwórz adres wypisany przez Vite, zwykle <http://127.0.0.1:5173>. Serwer zatrzymasz przez `Ctrl+C`.
+Na samym komputerze:
 
-Frontend na tym etapie nie wymaga działającego API ani Dockera. Dane istnieją tylko w pamięci karty przeglądarki i wracają do przykładowych po odświeżeniu. Nie używaj tej wersji do przechowywania rzeczywistych wydatków. Nie ma jeszcze logowania, autoryzacji ani zapisu do PostgreSQL.
+```powershell
+npm run dev
+```
+
+Z telefonu w domowym Wi-Fi, gdy backend już działa:
+
+```powershell
+npm run dev:lan
+```
+
+Otwórz adres wypisany przez Vite. `dev` używa zwykle <http://127.0.0.1:5173>. `dev:lan` nasłuchuje na `0.0.0.0:5173`, a telefon wchodzi na IPv4 komputera. Pełna instrukcja, w tym zapora Windows i `ipconfig`: [Uruchomienie i dostęp z telefonu](../.README.md#uruchomienie-i-dostęp-z-telefonu). Serwer zatrzymasz przez `Ctrl+C`.
+
+Bez działającego API ekran pokaże błąd połączenia. Nie ma logowania: każdy w tej sieci może czytać i zmieniać wydatki.
 
 ## Co można sprawdzić
 
@@ -23,7 +35,7 @@ Frontend na tym etapie nie wymaga działającego API ani Dockera. Dane istnieją
 3. Kliknij kategorię obok wykresu, aby przejść do przefiltrowanej listy.
 4. Zmień miesiąc; dla pustego miesiąca pojawi się komunikat zamiast transakcji.
 5. Otwórz formularz i wpisz `0`, `-1` lub kwotę z trzema miejscami po przecinku — zapis zostanie odrzucony.
-6. Odśwież stronę, aby przywrócić przykładowe dane.
+6. Odśwież stronę — dodany wydatek zostaje. Przyciski „Edytuj” i „Usuń” zapisują zmianę w bazie.
 
 Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Podział kategorii i pasek budżetu są wizualizacjami, nie rozliczeniem między użytkownikami. „Twój udział w płatnościach” to suma wpisów opłaconych przez „Ja”.
 

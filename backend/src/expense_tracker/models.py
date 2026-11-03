@@ -1,19 +1,41 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, String, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from expense_tracker.database import Base
 
 
-class Household(Base):
-    __tablename__ = "households"
+class Group(Base):
+    """A household or trip. Replaces the original ``households`` table."""
+
+    __tablename__ = "groups"
     __table_args__ = (
         CheckConstraint(
             "length(trim(name)) > 0",
-            name="ck_households_name_not_blank",
+            name="ck_groups_name_not_blank",
         ),
+        CheckConstraint(
+            "kind IN ('home', 'trip', 'other')",
+            name="ck_groups_kind",
+        ),
+        CheckConstraint("currency = 'PLN'", name="ck_groups_currency_pln"),
+        CheckConstraint("version >= 1", name="ck_groups_version_positive"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -22,4 +44,148 @@ class Household(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(
+        Text(),
+        nullable=False,
+        server_default=text("'home'"),
+    )
+    currency: Mapped[str] = mapped_column(
+        String(3),
+        nullable=False,
+        server_default=text("'PLN'"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("1"),
+    )
+
+
+class GroupParticipant(Base):
+    """A person in a group's settlement, with or without an account."""
+
+    __tablename__ = "group_participants"
+    __table_args__ = (
+        UniqueConstraint("group_id", "id", name="uq_group_participants_group_id_id"),
+        CheckConstraint(
+            "length(trim(display_name)) > 0",
+            name="ck_group_participants_display_name_not_blank",
+        ),
+        ForeignKeyConstraint(
+            ["group_id"],
+            ["groups.id"],
+            name="fk_group_participants_group_id",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_group_participants_group_id", "group_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    group_id: Mapped[UUID] = mapped_column(nullable=False)
+    display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Category(Base):
+    __tablename__ = "categories"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_categories_name"),
+        CheckConstraint(
+            "length(trim(name)) > 0",
+            name="ck_categories_name_not_blank",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("0"),
+    )
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+    __table_args__ = (
+        UniqueConstraint("group_id", "id", name="uq_expenses_group_id_id"),
+        CheckConstraint("total_minor > 0", name="ck_expenses_total_minor_positive"),
+        CheckConstraint("currency = 'PLN'", name="ck_expenses_currency_pln"),
+        CheckConstraint("length(trim(title)) > 0", name="ck_expenses_title_not_blank"),
+        CheckConstraint("version >= 1", name="ck_expenses_version_positive"),
+        ForeignKeyConstraint(
+            ["group_id"],
+            ["groups.id"],
+            name="fk_expenses_group_id",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "payer_participant_id"],
+            ["group_participants.group_id", "group_participants.id"],
+            name="fk_expenses_payer_same_group",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["category_id"],
+            ["categories.id"],
+            name="fk_expenses_category_id",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_expenses_group_purchase_date", "group_id", "purchase_date", "id"),
+        Index("ix_expenses_group_payer", "group_id", "payer_participant_id"),
+        Index("ix_expenses_category_id", "category_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    group_id: Mapped[UUID] = mapped_column(nullable=False)
+    payer_participant_id: Mapped[UUID] = mapped_column(nullable=False)
+    category_id: Mapped[UUID] = mapped_column(nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    purchase_date: Mapped[date] = mapped_column(Date, nullable=False)
+    currency: Mapped[str] = mapped_column(
+        String(3),
+        nullable=False,
+        server_default=text("'PLN'"),
+    )
+    total_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        server_default=text("1"),
+    )
+
+    category: Mapped[Category] = relationship(
+        primaryjoin="Expense.category_id == Category.id",
+        foreign_keys=[category_id],
+    )
+    payer: Mapped[GroupParticipant] = relationship(
+        primaryjoin="Expense.payer_participant_id == GroupParticipant.id",
+        foreign_keys=[payer_participant_id],
     )
