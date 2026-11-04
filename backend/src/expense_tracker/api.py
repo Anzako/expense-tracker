@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, get_access_context
 from expense_tracker.dependencies import commit_session, get_session
-from expense_tracker.errors import InvalidData, NotFound
+from expense_tracker.errors import Conflict, InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
 from expense_tracker.schemas import (
     ExpenseRead,
@@ -15,6 +15,7 @@ from expense_tracker.schemas import (
     GroupRead,
     ParticipantCreate,
     ParticipantRead,
+    ParticipantRename,
 )
 from expense_tracker.services import (
     add_participant,
@@ -24,6 +25,8 @@ from expense_tracker.services import (
     list_expenses,
     list_groups,
     list_participants,
+    rename_participant,
+    retire_participant,
     update_expense,
 )
 
@@ -37,6 +40,8 @@ def _call[T](action: Callable[[], T]) -> T:
         return action()
     except NotFound as exc:
         raise HTTPException(status_code=404, detail=exc.message) from exc
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=exc.message) from exc
     except InvalidData as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
 
@@ -77,10 +82,48 @@ def get_participants(
 def post_participant(
     group_id: UUID,
     payload: ParticipantCreate,
+    response: Response,
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> GroupParticipant:
-    participant = _call(lambda: add_participant(session, group_id, payload, access))
+    saved = _call(lambda: add_participant(session, group_id, payload, access))
+    if saved.reactivated:
+        response.status_code = 200
+    commit_session(session)
+    return saved.participant
+
+
+@router.patch(
+    "/groups/{group_id}/participants/{participant_id}",
+    response_model=ParticipantRead,
+)
+def patch_participant(
+    group_id: UUID,
+    participant_id: UUID,
+    payload: ParticipantRename,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> GroupParticipant:
+    participant = _call(
+        lambda: rename_participant(session, group_id, participant_id, payload, access)
+    )
+    commit_session(session)
+    return participant
+
+
+@router.post(
+    "/groups/{group_id}/participants/{participant_id}/retire",
+    response_model=ParticipantRead,
+)
+def post_retire_participant(
+    group_id: UUID,
+    participant_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> GroupParticipant:
+    participant = _call(
+        lambda: retire_participant(session, group_id, participant_id, access)
+    )
     commit_session(session)
     return participant
 

@@ -1,13 +1,13 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja: 2026-11-03.
+Aktualizacja: 2026-11-04.
 
 ## Co jest w repozytorium
 
 - Repozytorium: https://github.com/Anzako/expense-tracker
 - PostgreSQL przez Docker Compose (`compose.yaml`, obraz `postgres:18`). Backend łączy się z bazą (`expense_tracker.database`, hasło tylko w lokalnym `.env`).
-- Alembic: `c47dca04048e` tworzy `households`. `f3a8c1d4e6b2` zmienia tę tabelę w `groups` (bez kasowania wierszy) i dodaje `group_participants`, `categories` oraz `expenses`. Kwota wydatku to `total_minor` w groszach (`BIGINT`).
-- API: `GET /health` oraz `/api` — tworzenie i lista grup, dodawanie i lista uczestników, tworzenie, lista, filtr miesiąca, zmiana i usunięcie wydatków.
+- Alembic: `c47dca04048e` tworzy `households`. `f3a8c1d4e6b2` zmienia tę tabelę w `groups` (bez kasowania wierszy) i dodaje `group_participants`, `categories` oraz `expenses`. Kwota wydatku to `total_minor` w groszach (`BIGINT`). `a91c4e7b2d58` dopisuje `group_participants.name_key` i częściowy indeks unikalny aktywnych nazw. Nie kasuje osób. Gdy w jednej grupie aktywne imiona po normalizacji się pokrywają, najstarszy wiersz zostaje przy zwykłym kluczu, a kolejne dostają klucz z dopisanym identyfikatorem — nadal są aktywne i nadal widać je przy wydatkach.
+- API: `GET /health` oraz `/api` — tworzenie i lista grup, lista aktywnych uczestników, dodanie (albo wznowienie wycofanej osoby), zmiana nazwy i wycofanie. Wydatek przyjmuje płatnika jako id albo nowe imię; istniejące imię nie tworzy drugiej osoby. Jest też lista, filtr miesiąca, zmiana i usunięcie wydatków.
 - Pusta baza dostaje grupę „Nasze gospodarstwo” i uczestnika „Ja” poleceniem `python -m expense_tracker.bootstrap`. Polecenie można powtórzyć; nie dokłada drugiej grupy.
 - Frontend (React, TypeScript, Vite) czyta i zapisuje te dane. Adresy są względne (`/api`). `npm run dev:lan` nasłuchuje na `0.0.0.0:5173` i przekazuje `/api` do backendu na `127.0.0.1:8000`.
 - CI w `.github/workflows/ci.yml`: ruff, pytest na PostgreSQL 18 (osobna baza testowa), lint, format, testy i build frontendu. Hasło w workflow jest fikcyjne (`ci-test-password`).

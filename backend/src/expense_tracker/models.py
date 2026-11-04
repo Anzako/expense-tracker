@@ -78,6 +78,10 @@ class GroupParticipant(Base):
             "length(trim(display_name)) > 0",
             name="ck_group_participants_display_name_not_blank",
         ),
+        CheckConstraint(
+            "length(name_key) > 0",
+            name="ck_group_participants_name_key_not_blank",
+        ),
         ForeignKeyConstraint(
             ["group_id"],
             ["groups.id"],
@@ -85,11 +89,19 @@ class GroupParticipant(Base):
             ondelete="RESTRICT",
         ),
         Index("ix_group_participants_group_id", "group_id"),
+        Index(
+            "uq_group_participants_active_name",
+            "group_id",
+            "name_key",
+            unique=True,
+            postgresql_where=text("retired_at IS NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     group_id: Mapped[UUID] = mapped_column(nullable=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    name_key: Mapped[str] = mapped_column(String(160), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

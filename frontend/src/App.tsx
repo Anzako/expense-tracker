@@ -8,10 +8,19 @@ import {
   listExpenses,
   listGroups,
   listParticipants,
+  renameParticipant,
+  retireParticipant,
   updateExpense,
 } from "./api";
 import type { ExpenseInput, Group, Participant } from "./api";
 import { formatMoney, minorToInput, parseAmount } from "./money";
+import {
+  activeNameTaken,
+  choosePayer,
+  findParticipantByName,
+  normaliseParticipantName,
+  participantNameKey,
+} from "./names";
 
 const categories = [
   { name: "Zakupy spożywcze", color: "#236c56", icon: "bag" },
@@ -172,24 +181,29 @@ function ExpenseForm({
   initial,
   onClose,
   onSave,
-  onAddParticipant,
   unavailableMessage,
 }: {
   participants: Participant[];
   initial: Expense | null;
   onClose: () => void;
   onSave: (expense: ExpenseInput) => Promise<void>;
-  onAddParticipant: (name: string) => Promise<Participant>;
   unavailableMessage: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const busy = useRef(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [payerOpen, setPayerOpen] = useState(false);
   const localDate = formatLocalDate(new Date());
-  const [newName, setNewName] = useState("");
-  const [payerId, setPayerId] = useState(
-    initial?.payerId ?? participants[0]?.id ?? "",
+  const initialPayer =
+    initial && participants.some((person) => person.id === initial.payerId)
+      ? initial.payerId
+      : (participants[0]?.id ?? null);
+  const [payerId, setPayerId] = useState<string | null>(initialPayer);
+  const [payerQuery, setPayerQuery] = useState(
+    initial?.payer ??
+      participants.find((person) => person.id === initialPayer)?.display_name ??
+      "",
   );
   useEffect(() => {
     const dialog = ref.current;
@@ -205,23 +219,43 @@ function ExpenseForm({
     busy.current = false;
     setSaving(false);
   }
-  async function addPerson() {
-    const name = newName.trim();
-    if (!name) {
-      setError("Podaj imię uczestnika.");
-      return;
+  const payerQueryKey = participantNameKey(payerQuery);
+  const payerOptions = participants.filter((person) =>
+    payerQueryKey
+      ? participantNameKey(person.display_name).includes(payerQueryKey)
+      : true,
+  );
+  let payerHint: string;
+  try {
+    const choice = choosePayer(participants, payerQuery, payerId);
+    if ("payer_participant_id" in choice) {
+      const person = participants.find(
+        (item) => item.id === choice.payer_participant_id,
+      );
+      payerHint = person
+        ? `Wybrano: ${person.display_name}.`
+        : "Wybrano istniejącą osobę.";
+    } else if (
+      initial &&
+      participantNameKey(choice.payer_name) ===
+        participantNameKey(initial.payer)
+    ) {
+      payerHint = "Ta osoba jest wycofana. Zapis przywróci ją do grupy.";
+    } else {
+      payerHint = `Nowa osoba: ${choice.payer_name}. Zapisze się razem z wydatkiem.`;
     }
-    if (!beginWork()) return;
-    try {
-      const created = await onAddParticipant(name);
-      setPayerId(created.id);
-      setNewName("");
-      setError("");
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      endWork();
-    }
+  } catch {
+    payerHint = unavailableMessage || "Wskaż, kto zapłacił.";
+  }
+  function onPayerQuery(value: string) {
+    setPayerQuery(value);
+    setPayerId(findParticipantByName(participants, value)?.id ?? null);
+    setPayerOpen(true);
+  }
+  function pickPayer(person: Participant) {
+    setPayerQuery(person.display_name);
+    setPayerId(person.id);
+    setPayerOpen(false);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -235,19 +269,14 @@ function ExpenseForm({
       if (!date || date > today) {
         throw new Error("Wybierz datę nie późniejszą niż dzisiaj.");
       }
-      if (!payerId) {
-        throw new Error(
-          unavailableMessage ||
-            "W tej grupie nie ma uczestnika. Dodaj osobę albo uruchom polecenie bootstrap.",
-        );
-      }
       const amount = parseAmount(String(data.get("amount")));
+      const payer = choosePayer(participants, payerQuery, payerId);
       await onSave({
         title,
         total_minor: amount,
         purchase_date: date,
         category: String(data.get("category")),
-        payer_participant_id: payerId,
+        ...payer,
       });
       onClose();
     } catch (err) {
@@ -319,39 +348,49 @@ function ExpenseForm({
             ))}
           </select>
         </label>
-        <label>
-          Kto zapłacił?
-          <select
-            name="payer"
-            value={payerId}
-            onChange={(event) => setPayerId(event.target.value)}
-          >
-            {participants.length === 0 && <option value="">Brak osób</option>}
-            {participants.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.display_name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="participant-add">
+        <div className="payer-field">
           <label>
-            Nowa osoba
+            Kto zapłacił?
             <input
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={payerOpen}
+              aria-controls="payer-options"
+              value={payerQuery}
+              onChange={(event) => onPayerQuery(event.target.value)}
+              onFocus={() => setPayerOpen(true)}
+              onBlur={() => {
+                setTimeout(() => setPayerOpen(false), 120);
+              }}
               maxLength={100}
-              placeholder="np. Gabi"
+              placeholder="Wybierz albo wpisz imię"
+              autoComplete="off"
+              autoCapitalize="words"
+              required
             />
           </label>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void addPerson()}
-            disabled={saving}
-          >
-            Dodaj osobę
-          </button>
+          {payerOpen && (
+            <ul id="payer-options" className="payer-options" role="listbox">
+              {payerOptions.length === 0 && (
+                <li className="payer-empty">Brak takiej osoby na liście.</li>
+              )}
+              {payerOptions.map((person) => (
+                <li key={person.id} role="presentation">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={person.id === payerId}
+                    className={person.id === payerId ? "is-selected" : ""}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => pickPayer(person)}
+                  >
+                    {person.display_name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="payer-hint">{payerHint}</p>
         </div>
         {error && (
           <p className="form-error" role="alert">
@@ -372,11 +411,192 @@ function ExpenseForm({
   );
 }
 
+function PeoplePanel({
+  participants,
+  onAdd,
+  onRename,
+  onRetire,
+}: {
+  participants: Participant[];
+  onAdd: (name: string) => Promise<void>;
+  onRename: (id: string, name: string) => Promise<void>;
+  onRetire: (id: string) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [draft, setDraft] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = normaliseParticipantName(name);
+    if (!next) {
+      setError("Podaj imię uczestnika.");
+      return;
+    }
+    if (activeNameTaken(participants, next)) {
+      setError("W tej grupie jest już osoba o takiej nazwie.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await onAdd(next);
+      setName("");
+      setError("");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveName(
+    event: FormEvent<HTMLFormElement>,
+    person: Participant,
+  ) {
+    event.preventDefault();
+    const next = normaliseParticipantName(draft);
+    if (!next) {
+      setError("Podaj imię uczestnika.");
+      return;
+    }
+    if (activeNameTaken(participants, next, person.id)) {
+      setError("W tej grupie jest już osoba o takiej nazwie.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await onRename(person.id, next);
+      setEditingId(null);
+      setError("");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retire(person: Participant) {
+    if (participants.length <= 1) {
+      setError("Nie można wycofać ostatniej aktywnej osoby w grupie.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Wycofać „${person.display_name}”? Zostanie przy dotychczasowych wydatkach.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await onRetire(person.id);
+      setError("");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel people-panel" aria-labelledby="people-title">
+      <div className="panel-heading">
+        <div>
+          <h2 id="people-title">Osoby</h2>
+          <p>Aktywne imiona w tej grupie nie mogą się powtarzać.</p>
+        </div>
+        <span className="subtle-tag">{peopleLabel(participants.length)}</span>
+      </div>
+      <form className="people-add" onSubmit={(event) => void add(event)}>
+        <label>
+          Nowa osoba
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={100}
+            placeholder="np. Gabi"
+            autoComplete="off"
+            autoCapitalize="words"
+          />
+        </label>
+        <button className="primary" type="submit" disabled={busy}>
+          Dodaj osobę
+        </button>
+      </form>
+      {error && (
+        <p className="form-error people-error" role="alert">
+          {error}
+        </p>
+      )}
+      <ul className="people-list">
+        {participants.map((person) => (
+          <li key={person.id} className="person-row">
+            {editingId === person.id ? (
+              <form onSubmit={(event) => void saveName(event, person)}>
+                <input
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  maxLength={100}
+                  aria-label={`Nowa nazwa dla ${person.display_name}`}
+                  autoFocus
+                />
+                <button type="submit" className="secondary" disabled={busy}>
+                  Zapisz
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setEditingId(null)}
+                >
+                  Anuluj
+                </button>
+              </form>
+            ) : (
+              <>
+                <strong>{person.display_name}</strong>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setEditingId(person.id);
+                    setDraft(person.display_name);
+                    setError("");
+                  }}
+                >
+                  Zmień nazwę
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void retire(person)}
+                  disabled={busy}
+                >
+                  Wycofaj
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {participants.length === 0 && (
+        <p className="people-empty">W tej grupie nie ma jeszcze osób.</p>
+      )}
+      <p className="people-note">
+        Wycofanie zostawia osobę przy dawnych wydatkach. Nie usuwa historii.
+      </p>
+    </section>
+  );
+}
+
 export default function App() {
   const [group, setGroup] = useState<Group | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [page, setPage] = useState<"overview" | "expenses">("overview");
+  const [page, setPage] = useState<"overview" | "expenses" | "people">(
+    "overview",
+  );
   const [month, setMonth] = useState(() =>
     formatLocalDate(new Date()).slice(0, 7),
   );
@@ -459,12 +679,39 @@ export default function App() {
     setCategory("all");
     setQuery("");
     setReloadToken((value) => value + 1);
+    try {
+      setParticipants(await listParticipants(group.id));
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
-  async function addParticipant(name: string) {
+  function sortPeople(people: Participant[]): Participant[] {
+    return [...people].sort(
+      (a, b) =>
+        a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+    );
+  }
+  async function addPerson(name: string) {
     if (!group) throw new Error("Brak grupy.");
     const created = await createParticipant(group.id, name);
-    setParticipants((current) => [...current, created]);
-    return created;
+    setParticipants((current) =>
+      sortPeople([
+        ...current.filter((person) => person.id !== created.id),
+        created,
+      ]),
+    );
+  }
+  async function renamePerson(id: string, displayName: string) {
+    if (!group) throw new Error("Brak grupy.");
+    const saved = await renameParticipant(group.id, id, displayName);
+    setParticipants((current) =>
+      current.map((person) => (person.id === id ? saved : person)),
+    );
+  }
+  async function retirePerson(id: string) {
+    if (!group) throw new Error("Brak grupy.");
+    await retireParticipant(group.id, id);
+    setParticipants((current) => current.filter((person) => person.id !== id));
   }
   async function removeExpense(expense: Expense) {
     if (!group) return;
@@ -514,10 +761,9 @@ export default function App() {
     : "Wybierz miesiąc";
   const noParticipantMessage =
     participants.length === 0
-      ? error ||
-        "W tej grupie nie ma uczestnika. Dodaj osobę w formularzu albo uruchom polecenie bootstrap."
+      ? "W tej grupie nie ma uczestnika. Wpisz imię przy wydatku albo dodaj osobę w sekcji Osoby."
       : "";
-  function navigate(next: "overview" | "expenses") {
+  function navigate(next: "overview" | "expenses" | "people") {
     setPage(next);
     setCategory("all");
     setQuery("");
@@ -566,6 +812,13 @@ export default function App() {
             <Icon name="list" />
             Wydatki<span className="nav-count">{expenses.length}</span>
           </button>
+          <button
+            className={page === "people" ? "active" : ""}
+            onClick={() => navigate("people")}
+          >
+            <Icon name="people" />
+            Osoby
+          </button>
         </nav>
         <div className="sidebar-note">
           <Icon name="leaf" size={26} />
@@ -584,7 +837,13 @@ export default function App() {
         <header className="topbar">
           <div className="breadcrumb">
             {group?.name ?? "Grupa"} <Icon name="arrow" size={13} />
-            <strong>{page === "overview" ? "Przegląd" : "Wydatki"}</strong>
+            <strong>
+              {page === "overview"
+                ? "Przegląd"
+                : page === "expenses"
+                  ? "Wydatki"
+                  : "Osoby"}
+            </strong>
           </div>
           <span className="demo-pill">
             <span /> SIEĆ LOKALNA
@@ -599,9 +858,15 @@ export default function App() {
               <h1>
                 {page === "overview"
                   ? "Wszystko pod kontrolą."
-                  : "Każdy wydatek ma swoje miejsce."}
+                  : page === "expenses"
+                    ? "Każdy wydatek ma swoje miejsce."
+                    : "Kto jest w tej grupie."}
               </h1>
-              <p>Wasze wydatki, jeden przejrzysty widok.</p>
+              <p>
+                {page === "people"
+                  ? "Dodaj, zmień nazwę albo wycofaj osobę."
+                  : "Wasze wydatki, jeden przejrzysty widok."}
+              </p>
             </div>
             <button
               className="primary"
@@ -614,332 +879,355 @@ export default function App() {
               Dodaj wydatek
             </button>
           </div>
-          <div className="period-bar">
-            <div>
-              <span className="period-dot" />
-              <h2 className="month-title">{monthLabel}</h2>
-              <span className="period-caption">Wasz miesiąc w liczbach</span>
-            </div>
-            <label className="month-select">
-              <span className="sr-only">Wybierz miesiąc</span>
-              <input
-                type="month"
-                value={month}
-                onChange={(event) => {
-                  if (event.target.value) setMonth(event.target.value);
-                }}
-              />
-            </label>
-          </div>
           {error && (
             <div className="banner-error" role="alert">
               {error}
             </div>
           )}
-          {!loading && group && !error && participants.length === 0 && (
-            <div className="banner-error" role="status">
-              {noParticipantMessage}
-            </div>
+          {page === "people" && group && (
+            <PeoplePanel
+              participants={participants}
+              onAdd={addPerson}
+              onRename={renamePerson}
+              onRetire={retirePerson}
+            />
           )}
-          {loading && (
-            <p className="loading-line" role="status">
-              Wczytywanie wydatków…
-            </p>
-          )}
-          {notice && (
-            <div className="notice" role="status">
-              {notice}
-              <button
-                className="icon-button"
-                aria-label="Zamknij powiadomienie"
-                onClick={() => setNotice("")}
-              >
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-          )}
-          <section className="stats-grid" aria-label="Podsumowanie miesiąca">
-            <article className="stat-card total-card">
-              <div className="stat-top">
-                <span>Łączne wydatki</span>
-                <Icon name="wallet" />
-              </div>
-              <strong className="stat-value">{showMoney(total)}</strong>
-              <div className="stat-foot">
-                <span className="light-dot" />
-                {polishPhrase(
-                  monthly.length,
-                  "wydatek",
-                  "wydatki",
-                  "wydatków",
-                )}{" "}
-                w tym miesiącu
-              </div>
-              <div className="card-decoration" />
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span>Pozostało w budżecie</span>
-                <span className="mini-icon">
-                  <Icon name="leaf" size={19} />
-                </span>
-              </div>
-              <strong
-                className={`stat-value ${remaining < 0 ? "negative" : ""}`}
-              >
-                {showMoney(remaining)}
-              </strong>
-              <div className="budget-track">
-                <span
-                  style={{ width: `${Math.min(100, (total / budget) * 100)}%` }}
-                />
-              </div>
-              <div className="stat-foot">
-                Budżet przykładowy: {showMoney(budget)}
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span>Twój udział w płatnościach</span>
-                <span className="mini-icon lavender">
-                  <Icon name="people" size={19} />
-                </span>
-              </div>
-              <strong className="stat-value">{showMoney(paidByMe)}</strong>
-              <div className="stat-foot">
-                <span className="small-avatar">TY</span>Opłacone przez „Ja” ·
-                bez rozliczenia
-              </div>
-            </article>
-          </section>
-          {page === "overview" && (
-            <section className="insights-grid">
-              <article className="panel category-panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Na co wydajecie?</h2>
-                    <p>Wydatki według kategorii</p>
-                  </div>
-                  <span className="subtle-tag">
-                    {categoryTotals.filter((c) => c.total).length} kategorii
+          {page !== "people" && (
+            <>
+              <div className="period-bar">
+                <div>
+                  <span className="period-dot" />
+                  <h2 className="month-title">{monthLabel}</h2>
+                  <span className="period-caption">
+                    Wasz miesiąc w liczbach
                   </span>
                 </div>
-                <div className="category-body">
-                  <div
-                    className="donut"
-                    style={{
-                      background: gradient
-                        ? `conic-gradient(${gradient})`
-                        : "#edf0eb",
+                <label className="month-select">
+                  <span className="sr-only">Wybierz miesiąc</span>
+                  <input
+                    type="month"
+                    value={month}
+                    onChange={(event) => {
+                      if (event.target.value) setMonth(event.target.value);
                     }}
-                    role="img"
-                    aria-label={`Wykres kategorii. Łącznie ${showMoney(total)}`}
+                  />
+                </label>
+              </div>
+              {!loading && group && !error && participants.length === 0 && (
+                <div className="banner-error" role="status">
+                  {noParticipantMessage}
+                </div>
+              )}
+              {loading && (
+                <p className="loading-line" role="status">
+                  Wczytywanie wydatków…
+                </p>
+              )}
+              {notice && (
+                <div className="notice" role="status">
+                  {notice}
+                  <button
+                    className="icon-button"
+                    aria-label="Zamknij powiadomienie"
+                    onClick={() => setNotice("")}
                   >
-                    <div>
-                      <span>Łącznie</span>
-                      <strong>{showMoney(total)}</strong>
-                      <small>w tym miesiącu</small>
-                    </div>
-                  </div>
-                  <div className="legend">
-                    {categoryTotals.map((c) => (
-                      <button
-                        key={c.name}
-                        onClick={() => {
-                          setCategory(c.name);
-                          setPage("expenses");
-                        }}
-                      >
-                        <span
-                          className="legend-color"
-                          style={{ background: c.color }}
-                        />
-                        <span>{c.name}</span>
-                        <strong>{showMoney(c.total)}</strong>
-                      </button>
-                    ))}
-                  </div>
+                    <Icon name="close" size={15} />
+                  </button>
                 </div>
-              </article>
-              <article className="together-card">
-                <span className="eyebrow">DOBRZE MIEĆ WSPÓLNY PLAN</span>
-                <div className="plant-illustration" aria-hidden="true">
-                  <span className="plant-ring ring-one" />
-                  <span className="plant-ring ring-two" />
-                  <Icon name="leaf" size={72} />
-                  <span className="plant-spark">✦</span>
-                </div>
-                <h2>
-                  Więcej na to,
-                  <br />
-                  co dla Was ważne.
-                </h2>
-                <p>
-                  Przejrzyste wydatki pomagają znaleźć miejsce na wspólne
-                  przyjemności.
-                </p>
-                <button onClick={() => navigate("expenses")}>
-                  Przejrzyj wydatki <Icon name="arrow" size={15} />
-                </button>
-              </article>
-            </section>
-          )}
-          <section className="panel transactions">
-            <div className="panel-heading">
-              <div>
-                <h2>
-                  {page === "overview"
-                    ? "Ostatnie wydatki"
-                    : "Wszystkie wydatki"}
-                </h2>
-                <p>Codzienność zapisana w szczegółach</p>
-              </div>
+              )}
+              <section
+                className="stats-grid"
+                aria-label="Podsumowanie miesiąca"
+              >
+                <article className="stat-card total-card">
+                  <div className="stat-top">
+                    <span>Łączne wydatki</span>
+                    <Icon name="wallet" />
+                  </div>
+                  <strong className="stat-value">{showMoney(total)}</strong>
+                  <div className="stat-foot">
+                    <span className="light-dot" />
+                    {polishPhrase(
+                      monthly.length,
+                      "wydatek",
+                      "wydatki",
+                      "wydatków",
+                    )}{" "}
+                    w tym miesiącu
+                  </div>
+                  <div className="card-decoration" />
+                </article>
+                <article className="stat-card">
+                  <div className="stat-top">
+                    <span>Pozostało w budżecie</span>
+                    <span className="mini-icon">
+                      <Icon name="leaf" size={19} />
+                    </span>
+                  </div>
+                  <strong
+                    className={`stat-value ${remaining < 0 ? "negative" : ""}`}
+                  >
+                    {showMoney(remaining)}
+                  </strong>
+                  <div className="budget-track">
+                    <span
+                      style={{
+                        width: `${Math.min(100, (total / budget) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="stat-foot">
+                    Budżet przykładowy: {showMoney(budget)}
+                  </div>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-top">
+                    <span>Twój udział w płatnościach</span>
+                    <span className="mini-icon lavender">
+                      <Icon name="people" size={19} />
+                    </span>
+                  </div>
+                  <strong className="stat-value">{showMoney(paidByMe)}</strong>
+                  <div className="stat-foot">
+                    <span className="small-avatar">TY</span>Opłacone przez „Ja”
+                    · bez rozliczenia
+                  </div>
+                </article>
+              </section>
               {page === "overview" && (
-                <button
-                  className="text-button"
-                  onClick={() => navigate("expenses")}
-                >
-                  Zobacz wszystkie <Icon name="arrow" size={14} />
-                </button>
-              )}
-            </div>
-            <div className="filters">
-              <label className="search">
-                <Icon name="search" size={18} />
-                <span className="sr-only">Szukaj wydatku</span>
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Szukaj wydatku…"
-                />
-              </label>
-              <label>
-                <span className="sr-only">Filtruj kategorię</span>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                >
-                  <option value="all">Wszystkie kategorie</option>
-                  {categories.map((c) => (
-                    <option key={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>WYDATEK</th>
-                    <th>KATEGORIA</th>
-                    <th>DATA</th>
-                    <th>KTO ZAPŁACIŁ</th>
-                    <th className="amount-cell">KWOTA</th>
-                    <th className="amount-cell">AKCJE</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(page === "overview" ? visible.slice(0, 5) : visible).map(
-                    (expense) => {
-                      const c = categoryMeta(expense.category);
-                      return (
-                        <tr key={expense.id}>
-                          <td>
-                            <div className="expense-title">
-                              <span
-                                className="expense-icon"
-                                style={{
-                                  background: `${c.color}17`,
-                                  color: c.color,
-                                }}
-                              >
-                                <Icon name={c.icon} />
-                              </span>
-                              <strong>{expense.title}</strong>
-                            </div>
-                          </td>
-                          <td>
-                            <span className="category-tag">
-                              {expense.category}
-                            </span>
-                          </td>
-                          <td className="date-cell">
-                            {new Date(
-                              `${expense.date}T12:00:00`,
-                            ).toLocaleDateString("pl-PL", {
-                              day: "2-digit",
-                              month: "short",
-                            })}
-                          </td>
-                          <td>
+                <section className="insights-grid">
+                  <article className="panel category-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Na co wydajecie?</h2>
+                        <p>Wydatki według kategorii</p>
+                      </div>
+                      <span className="subtle-tag">
+                        {categoryTotals.filter((c) => c.total).length} kategorii
+                      </span>
+                    </div>
+                    <div className="category-body">
+                      <div
+                        className="donut"
+                        style={{
+                          background: gradient
+                            ? `conic-gradient(${gradient})`
+                            : "#edf0eb",
+                        }}
+                        role="img"
+                        aria-label={`Wykres kategorii. Łącznie ${showMoney(total)}`}
+                      >
+                        <div>
+                          <span>Łącznie</span>
+                          <strong>{showMoney(total)}</strong>
+                          <small>w tym miesiącu</small>
+                        </div>
+                      </div>
+                      <div className="legend">
+                        {categoryTotals.map((c) => (
+                          <button
+                            key={c.name}
+                            onClick={() => {
+                              setCategory(c.name);
+                              setPage("expenses");
+                            }}
+                          >
                             <span
-                              className={`payer-avatar ${expense.payer === "Ja" ? "" : "other"}`}
-                            >
-                              {expense.payer === "Ja"
-                                ? "TY"
-                                : expense.payer.slice(0, 2).toUpperCase()}
-                            </span>
-                            <span className="payer-name">{expense.payer}</span>
-                          </td>
-                          <td className="amount-cell">
-                            <strong>{showMoney(expense.amount)}</strong>
-                          </td>
-                          <td className="amount-cell">
-                            <div className="row-actions">
-                              <button
-                                type="button"
-                                className="text-button"
-                                onClick={() => {
-                                  setEditing(expense);
-                                  setShowForm(true);
-                                }}
-                              >
-                                Edytuj
-                              </button>
-                              <button
-                                type="button"
-                                className="text-button"
-                                onClick={() => void removeExpense(expense)}
-                              >
-                                Usuń
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    },
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {visible.length === 0 && (
-              <div className="empty-state">
-                <Icon name="search" size={28} />
-                <h3>Tu jeszcze jest spokojnie.</h3>
-                <p>
-                  Brak wydatków pasujących do wybranego miesiąca lub filtrów.
-                </p>
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    setCategory("all");
-                    setQuery("");
-                  }}
-                >
-                  Wyczyść filtry
-                </button>
-              </div>
-            )}
-            <div className="table-footer">
-              {polishPhrase(
-                visible.length,
-                "pasujący wydatek",
-                "pasujące wydatki",
-                "pasujących wydatków",
+                              className="legend-color"
+                              style={{ background: c.color }}
+                            />
+                            <span>{c.name}</span>
+                            <strong>{showMoney(c.total)}</strong>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </article>
+                  <article className="together-card">
+                    <span className="eyebrow">DOBRZE MIEĆ WSPÓLNY PLAN</span>
+                    <div className="plant-illustration" aria-hidden="true">
+                      <span className="plant-ring ring-one" />
+                      <span className="plant-ring ring-two" />
+                      <Icon name="leaf" size={72} />
+                      <span className="plant-spark">✦</span>
+                    </div>
+                    <h2>
+                      Więcej na to,
+                      <br />
+                      co dla Was ważne.
+                    </h2>
+                    <p>
+                      Przejrzyste wydatki pomagają znaleźć miejsce na wspólne
+                      przyjemności.
+                    </p>
+                    <button onClick={() => navigate("expenses")}>
+                      Przejrzyj wydatki <Icon name="arrow" size={15} />
+                    </button>
+                  </article>
+                </section>
               )}
-              <span>Kwoty w PLN</span>
-            </div>
-          </section>
+              <section className="panel transactions">
+                <div className="panel-heading">
+                  <div>
+                    <h2>
+                      {page === "overview"
+                        ? "Ostatnie wydatki"
+                        : "Wszystkie wydatki"}
+                    </h2>
+                    <p>Codzienność zapisana w szczegółach</p>
+                  </div>
+                  {page === "overview" && (
+                    <button
+                      className="text-button"
+                      onClick={() => navigate("expenses")}
+                    >
+                      Zobacz wszystkie <Icon name="arrow" size={14} />
+                    </button>
+                  )}
+                </div>
+                <div className="filters">
+                  <label className="search">
+                    <Icon name="search" size={18} />
+                    <span className="sr-only">Szukaj wydatku</span>
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Szukaj wydatku…"
+                    />
+                  </label>
+                  <label>
+                    <span className="sr-only">Filtruj kategorię</span>
+                    <select
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                    >
+                      <option value="all">Wszystkie kategorie</option>
+                      {categories.map((c) => (
+                        <option key={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>WYDATEK</th>
+                        <th>KATEGORIA</th>
+                        <th>DATA</th>
+                        <th>KTO ZAPŁACIŁ</th>
+                        <th className="amount-cell">KWOTA</th>
+                        <th className="amount-cell">AKCJE</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(page === "overview"
+                        ? visible.slice(0, 5)
+                        : visible
+                      ).map((expense) => {
+                        const c = categoryMeta(expense.category);
+                        return (
+                          <tr key={expense.id}>
+                            <td>
+                              <div className="expense-title">
+                                <span
+                                  className="expense-icon"
+                                  style={{
+                                    background: `${c.color}17`,
+                                    color: c.color,
+                                  }}
+                                >
+                                  <Icon name={c.icon} />
+                                </span>
+                                <strong>{expense.title}</strong>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="category-tag">
+                                {expense.category}
+                              </span>
+                            </td>
+                            <td className="date-cell">
+                              {new Date(
+                                `${expense.date}T12:00:00`,
+                              ).toLocaleDateString("pl-PL", {
+                                day: "2-digit",
+                                month: "short",
+                              })}
+                            </td>
+                            <td>
+                              <span
+                                className={`payer-avatar ${expense.payer === "Ja" ? "" : "other"}`}
+                              >
+                                {expense.payer === "Ja"
+                                  ? "TY"
+                                  : expense.payer.slice(0, 2).toUpperCase()}
+                              </span>
+                              <span className="payer-name">
+                                {expense.payer}
+                              </span>
+                            </td>
+                            <td className="amount-cell">
+                              <strong>{showMoney(expense.amount)}</strong>
+                            </td>
+                            <td className="amount-cell">
+                              <div className="row-actions">
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  onClick={() => {
+                                    setEditing(expense);
+                                    setShowForm(true);
+                                  }}
+                                >
+                                  Edytuj
+                                </button>
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  onClick={() => void removeExpense(expense)}
+                                >
+                                  Usuń
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {visible.length === 0 && (
+                  <div className="empty-state">
+                    <Icon name="search" size={28} />
+                    <h3>Tu jeszcze jest spokojnie.</h3>
+                    <p>
+                      Brak wydatków pasujących do wybranego miesiąca lub
+                      filtrów.
+                    </p>
+                    <button
+                      className="text-button"
+                      onClick={() => {
+                        setCategory("all");
+                        setQuery("");
+                      }}
+                    >
+                      Wyczyść filtry
+                    </button>
+                  </div>
+                )}
+                <div className="table-footer">
+                  {polishPhrase(
+                    visible.length,
+                    "pasujący wydatek",
+                    "pasujące wydatki",
+                    "pasujących wydatków",
+                  )}
+                  <span>Kwoty w PLN</span>
+                </div>
+              </section>
+            </>
+          )}
           <footer className="page-footer">
             <span>
               <Icon name="leaf" size={15} /> Mniej liczenia. Więcej wspólnego
@@ -959,7 +1247,6 @@ export default function App() {
             setEditing(null);
           }}
           onSave={saveExpense}
-          onAddParticipant={addParticipant}
           unavailableMessage={noParticipantMessage}
         />
       )}

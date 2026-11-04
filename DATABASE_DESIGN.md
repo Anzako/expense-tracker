@@ -93,14 +93,15 @@ Propozycja: losowy token sesji w bezpiecznym ciasteczku; w bazie wyłącznie jeg
 
 ### `group_participants` — osoby uwzględniane finansowo
 
-`id`, `group_id` FK, `display_name`, `created_by_user_id` FK, `created_at`, opcjonalne `retired_at`.
+`id`, `group_id` FK, `display_name`, `name_key`, `created_by_user_id` FK, `created_at`, opcjonalne `retired_at`.
 
 - Rekord istnieje również dla osoby bez konta.
-- Nie wymuszamy unikalności samego imienia: dwie osoby mogą nazywać się tak samo.
-- Nazwa nie służy do automatycznego łączenia tożsamości.
+- Aktywna nazwa w jednej grupie jest unikalna po normalizacji. `name_key` to imię po obcięciu końców, zsunięciu białych znaków i porównaniu bez wielkości liter. Częściowy indeks unikalny obowiązuje przy `retired_at IS NULL`. Wycofane rekordy mogą powtórzyć tę samą nazwę.
+- Ponowne dodanie nazwy wycofanej osoby wznawia ten sam rekord. Gdy wycofanych jest kilka, wraca ostatnio wycofany.
+- Nazwa nie służy do automatycznego łączenia tożsamości z kontem.
 - Referencje w wydatkach i spłatach wskazują ten rekord, a nie bezpośrednio `users`.
 - `UNIQUE (group_id, id)` pozwala tworzyć klucze obce sprawdzające zgodność grupy.
-- Wycofanie uczestnika nie usuwa jego dawnych wydatków. Warunki ponownego udziału wymagają doprecyzowania.
+- Wycofanie uczestnika nie kasuje wiersza i nie usuwa jego dawnych wydatków.
 
 ### `group_memberships` — kto może wejść do grupy
 
