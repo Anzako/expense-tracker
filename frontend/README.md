@@ -36,6 +36,8 @@ Bez działającego API ekran pokaże błąd połączenia. Nie ma logowania: każ
 4. Zmień miesiąc; dla pustego miesiąca pojawi się komunikat zamiast transakcji.
 5. Otwórz formularz i wpisz `0`, `-1` lub kwotę z trzema miejscami po przecinku — zapis zostanie odrzucony.
 6. Odśwież stronę — dodany wydatek zostaje. Przyciski „Edytuj” i „Usuń” zapisują zmianę w bazie.
+7. Otwórz „Osoby”, dodaj kogoś, spróbuj dodać to samo imię inną wielkością liter i wycofaj osobę, która nie jest ostatnia.
+8. W formularzu wydatku wpisz imię, które już jest na liście — wybrana zostanie ta osoba, bez drugiej pozycji.
 
 Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Podział kategorii i pasek budżetu są wizualizacjami, nie rozliczeniem między użytkownikami. „Twój udział w płatnościach” to suma wpisów opłaconych przez „Ja”.
 

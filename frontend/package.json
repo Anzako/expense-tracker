@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --test src/money.test.ts"
+    "test": "node --test src/*.test.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

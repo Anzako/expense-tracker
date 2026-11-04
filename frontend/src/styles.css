@@ -1420,6 +1420,153 @@ form select {
     font-size: 23px;
   }
 }
+.people-add {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 16px 25px 0;
+}
+.people-add label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.people-add .primary {
+  white-space: nowrap;
+}
+.people-error {
+  margin: 12px 25px 0;
+}
+.people-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0 25px;
+}
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #f0f2eb;
+}
+.person-row strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.person-row form {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.person-row form input {
+  flex: 1;
+  min-width: 0;
+}
+.person-row .secondary {
+  min-height: 44px;
+}
+.people-empty,
+.people-note {
+  margin: 0;
+  padding: 12px 25px 0;
+  font-size: 12px;
+  color: #89977e;
+}
+.people-note {
+  padding-bottom: 22px;
+}
+.payer-field {
+  margin-bottom: 4px;
+}
+.payer-options {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 4px;
+  border: 1px solid #dce3d5;
+  border-radius: 7px;
+  background: #fff;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+.payer-options button {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 10px 12px;
+  min-height: 44px;
+  color: #33472c;
+  font-size: 14px;
+}
+.payer-options button.is-selected,
+.payer-options button:hover {
+  background: #f3f6ef;
+}
+.payer-empty,
+.payer-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #65765a;
+}
+.payer-empty {
+  padding: 8px 12px;
+}
+@media (max-width: 700px) {
+  .topbar {
+    height: auto;
+    min-height: 53px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  .breadcrumb {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .page-heading > div:first-child {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .form-row {
+    grid-template-columns: 1fr;
+  }
+  dialog form input,
+  dialog form select {
+    font-size: 16px;
+  }
+  .people-add {
+    flex-direction: column;
+    align-items: stretch;
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .people-add .primary,
+  .person-row .secondary {
+    width: 100%;
+  }
+  .person-row,
+  .person-row form {
+    flex-wrap: wrap;
+  }
+  .people-list,
+  .people-error,
+  .people-empty,
+  .people-note {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .payer-field input,
+  .people-add input,
+  .person-row input {
+    font-size: 16px;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   button {
     transition:

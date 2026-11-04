@@ -12,6 +12,7 @@ export type Participant = {
   group_id: string;
   display_name: string;
   created_at: string;
+  retired_at: string | null;
 };
 
 export type ExpenseRecord = {
@@ -34,7 +35,8 @@ export type ExpenseInput = {
   total_minor: number;
   purchase_date: string;
   category: string;
-  payer_participant_id: string;
+  payer_participant_id?: string;
+  payer_name?: string;
 };
 
 export class ApiError extends Error {
@@ -100,6 +102,29 @@ export function createParticipant(
     method: "POST",
     body: JSON.stringify({ display_name: displayName }),
   });
+}
+
+export function renameParticipant(
+  groupId: string,
+  participantId: string,
+  displayName: string,
+): Promise<Participant> {
+  return request(`/api/groups/${groupId}/participants/${participantId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ display_name: displayName }),
+  });
+}
+
+export function retireParticipant(
+  groupId: string,
+  participantId: string,
+): Promise<Participant> {
+  return request(
+    `/api/groups/${groupId}/participants/${participantId}/retire`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export function listExpenses(

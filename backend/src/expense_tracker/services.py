@@ -1,21 +1,45 @@
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from expense_tracker.access import AccessContext, require_group
-from expense_tracker.errors import InvalidData, NotFound
+from expense_tracker.errors import Conflict, InvalidData, NotFound
 from expense_tracker.models import Category, Expense, Group, GroupParticipant
+from expense_tracker.names import normalise_display_name, participant_name_key
 from expense_tracker.schemas import (
     ExpenseRead,
     ExpenseWrite,
     GroupCreate,
     ParticipantCreate,
+    ParticipantRename,
 )
+
+DUPLICATE_PARTICIPANT = "W tej grupie jest już osoba o takiej nazwie."
+LAST_PARTICIPANT = "Nie można wycofać ostatniej aktywnej osoby w grupie."
+PARTICIPANT_NOT_FOUND = "Nie znaleziono osoby."
+PARTICIPANT_ALREADY_RETIRED = "Ta osoba jest już wycofana."
+PARTICIPANT_RETIRED_RENAME = "Nie można zmienić nazwy wycofanej osoby."
+PARTICIPANT_NAME_REQUIRED = "Podaj imię uczestnika."
+RETIRED_PAYER_ON_UPDATE = (
+    "Wycofanej osoby nie przywracam przy poprawianiu wydatku. "
+    "Wybierz aktywną osobę albo zostaw dotychczasowego płatnika."
+)
+ACTIVE_NAME_INDEX = "uq_group_participants_active_name"
 
 DEFAULT_GROUP_NAME = "Nasze gospodarstwo"
 DEFAULT_PARTICIPANT_NAME = "Ja"
+
+
+@dataclass(frozen=True)
+class SavedParticipant:
+    """A participant write. ``reactivated`` is a previously retired row."""
+
+    participant: GroupParticipant
+    reactivated: bool
 
 
 def list_groups(session: Session, access: AccessContext) -> list[Group]:
@@ -54,12 +78,69 @@ def add_participant(
     group_id: UUID,
     data: ParticipantCreate,
     access: AccessContext,
+) -> SavedParticipant:
+    """Add an active participant, or reactivate a retired one with this name.
+
+    An active name that normalises to the same key is a conflict. The caller
+    commits. A concurrent insert is turned into the same conflict.
+    """
+    require_group(session, group_id, access)
+    participant, reactivated = _participant_for_name(
+        session,
+        group_id,
+        data.display_name,
+        reuse_active=False,
+    )
+    return SavedParticipant(participant, reactivated)
+
+
+def rename_participant(
+    session: Session,
+    group_id: UUID,
+    participant_id: UUID,
+    data: ParticipantRename,
+    access: AccessContext,
 ) -> GroupParticipant:
     require_group(session, group_id, access)
-    participant = GroupParticipant(group_id=group_id, display_name=data.display_name)
-    session.add(participant)
+    participant = _participant_in_group(session, group_id, participant_id)
+    if participant.retired_at is not None:
+        raise InvalidData(PARTICIPANT_RETIRED_RENAME)
+    display_name, key = _name_parts(data.display_name)
+    # An active row wins over a retired row with the same key. Renaming onto
+    # a retired name is allowed; that retired row stays retired.
+    if (
+        key != participant.name_key
+        and _active_by_key(session, group_id, key) is not None
+    ):
+        raise Conflict(DUPLICATE_PARTICIPANT)
+    participant.display_name = display_name
+    participant.name_key = key
+    _flush_name(session, participant)
+    return participant
+
+
+def retire_participant(
+    session: Session,
+    group_id: UUID,
+    participant_id: UUID,
+    access: AccessContext,
+) -> GroupParticipant:
+    """Mark a participant retired. The row and past expenses stay."""
+    require_group(session, group_id, access)
+    session.execute(select(Group).where(Group.id == group_id).with_for_update())
+    participant = _participant_in_group(session, group_id, participant_id)
+    if participant.retired_at is not None:
+        raise InvalidData(PARTICIPANT_ALREADY_RETIRED)
+    active_ids = session.scalars(
+        select(GroupParticipant.id).where(
+            GroupParticipant.group_id == group_id,
+            GroupParticipant.retired_at.is_(None),
+        )
+    ).all()
+    if len(active_ids) <= 1:
+        raise InvalidData(LAST_PARTICIPANT)
+    participant.retired_at = datetime.now(UTC)
     session.flush()
-    session.refresh(participant)
     return participant
 
 
@@ -93,9 +174,9 @@ def create_expense(
     access: AccessContext,
 ) -> ExpenseRead:
     require_group(session, group_id, access)
-    payer = _payer(session, group_id, data.payer_participant_id)
-    category = _category(session, data.category)
     _validate_date(data.purchase_date)
+    category = _category(session, data.category)
+    payer = _resolve_payer(session, group_id, data, expense=None)
     expense = Expense(
         group_id=group_id,
         payer_participant_id=payer.id,
@@ -120,9 +201,9 @@ def update_expense(
 ) -> ExpenseRead:
     require_group(session, group_id, access)
     expense = _expense_in_group(session, group_id, expense_id)
-    payer = _payer(session, group_id, data.payer_participant_id)
-    category = _category(session, data.category)
     _validate_date(data.purchase_date)
+    category = _category(session, data.category)
+    payer = _resolve_payer(session, group_id, data, expense=expense)
     expense.title = data.title
     expense.total_minor = data.total_minor
     expense.purchase_date = data.purchase_date
@@ -173,16 +254,174 @@ def seed_default_group(session: Session) -> bool:
             .limit(1)
         )
         if active is None:
-            session.add(
-                GroupParticipant(
-                    group_id=group.id,
-                    display_name=DEFAULT_PARTICIPANT_NAME,
-                )
+            # A retired „Ja” is restored instead of inserting a second row.
+            _participant_for_name(
+                session,
+                group.id,
+                DEFAULT_PARTICIPANT_NAME,
+                reuse_active=True,
             )
             changed = True
     if changed:
         session.flush()
     return changed
+
+
+def _resolve_payer(
+    session: Session,
+    group_id: UUID,
+    data: ExpenseWrite,
+    *,
+    expense: Expense | None,
+) -> GroupParticipant:
+    if data.payer_participant_id is not None:
+        if (
+            expense is not None
+            and data.payer_participant_id == expense.payer_participant_id
+        ):
+            return _participant_in_group(session, group_id, data.payer_participant_id)
+        return _payer(session, group_id, data.payer_participant_id)
+    if data.payer_name is None:
+        raise InvalidData("Wskaż płatnika: istniejącą osobę albo nowe imię.")
+    payer, _reactivated = _participant_for_name(
+        session,
+        group_id,
+        data.payer_name,
+        reuse_active=True,
+        reactivate=expense is None,
+    )
+    return payer
+
+
+def _name_parts(raw_name: str) -> tuple[str, str]:
+    display_name = normalise_display_name(raw_name)
+    key = participant_name_key(raw_name)
+    if not display_name or not key:
+        raise InvalidData(PARTICIPANT_NAME_REQUIRED)
+    return display_name, key
+
+
+def _participant_for_name(
+    session: Session,
+    group_id: UUID,
+    raw_name: str,
+    *,
+    reuse_active: bool,
+    reactivate: bool = True,
+) -> tuple[GroupParticipant, bool]:
+    """Return a participant for this name and whether a retired row was restored.
+
+    An active row is preferred over a retired row with the same key. Active
+    matches are reused only when ``reuse_active`` is set (expense payer by
+    name). Otherwise they are a conflict. A retired match is reactivated
+    instead of inserting a second row, except while updating an expense.
+    The most recently retired row wins.
+    """
+    display_name, key = _name_parts(raw_name)
+    active = _active_by_key(session, group_id, key)
+    if active is not None:
+        if reuse_active:
+            return active, False
+        raise Conflict(DUPLICATE_PARTICIPANT)
+    retired = _retired_by_key(session, group_id, key)
+    if retired is not None and not reactivate:
+        raise InvalidData(RETIRED_PAYER_ON_UPDATE)
+    if retired is not None:
+        retired.retired_at = None
+        try:
+            with session.begin_nested():
+                session.flush()
+        except IntegrityError as exc:
+            session.expire(retired)
+            if not _is_active_name_conflict(exc):
+                raise
+            if reuse_active:
+                raced = _active_by_key(session, group_id, key)
+                if raced is not None:
+                    return raced, False
+            raise Conflict(DUPLICATE_PARTICIPANT) from exc
+        session.refresh(retired)
+        return retired, True
+    participant = GroupParticipant(
+        group_id=group_id,
+        display_name=display_name,
+        name_key=key,
+    )
+    session.add(participant)
+    try:
+        with session.begin_nested():
+            session.flush()
+    except IntegrityError as exc:
+        session.expunge(participant)
+        if not _is_active_name_conflict(exc):
+            raise
+        if reuse_active:
+            raced = _active_by_key(session, group_id, key)
+            if raced is not None:
+                return raced, False
+        raise Conflict(DUPLICATE_PARTICIPANT) from exc
+    session.refresh(participant)
+    return participant, False
+
+
+def _active_by_key(
+    session: Session, group_id: UUID, key: str
+) -> GroupParticipant | None:
+    return session.scalar(
+        select(GroupParticipant).where(
+            GroupParticipant.group_id == group_id,
+            GroupParticipant.name_key == key,
+            GroupParticipant.retired_at.is_(None),
+        )
+    )
+
+
+def _retired_by_key(
+    session: Session, group_id: UUID, key: str
+) -> GroupParticipant | None:
+    return session.scalar(
+        select(GroupParticipant)
+        .where(
+            GroupParticipant.group_id == group_id,
+            GroupParticipant.name_key == key,
+            GroupParticipant.retired_at.is_not(None),
+        )
+        .order_by(
+            GroupParticipant.retired_at.desc(),
+            GroupParticipant.created_at.desc(),
+            GroupParticipant.id.desc(),
+        )
+        .limit(1)
+    )
+
+
+def _participant_in_group(
+    session: Session, group_id: UUID, participant_id: UUID
+) -> GroupParticipant:
+    participant = session.get(GroupParticipant, participant_id)
+    if participant is None or participant.group_id != group_id:
+        raise NotFound(PARTICIPANT_NOT_FOUND)
+    return participant
+
+
+def _flush_name(session: Session, participant: GroupParticipant) -> None:
+    try:
+        with session.begin_nested():
+            session.flush()
+    except IntegrityError as exc:
+        session.expire(participant)
+        if _is_active_name_conflict(exc):
+            raise Conflict(DUPLICATE_PARTICIPANT) from exc
+        raise
+    session.refresh(participant)
+
+
+def _is_active_name_conflict(exc: IntegrityError) -> bool:
+    orig = exc.orig
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    if constraint == ACTIVE_NAME_INDEX:
+        return True
+    return ACTIVE_NAME_INDEX in str(exc)
 
 
 def _payer(session: Session, group_id: UUID, participant_id: UUID) -> GroupParticipant:

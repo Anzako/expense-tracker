@@ -9,6 +9,7 @@ from expense_tracker.schemas import (
     ExpenseWrite,
     GroupCreate,
     ParticipantCreate,
+    ParticipantRename,
 )
 
 
@@ -52,3 +53,22 @@ def test_names_are_stripped() -> None:
 
     assert group.name == "Dom"
     assert participant.display_name == "Ja"
+
+
+def test_expense_payer_is_an_id_or_a_new_name() -> None:
+    payer_id = uuid4()
+    by_id = ExpenseWrite(**expense_payload(payer_participant_id=payer_id))
+    named = expense_payload()
+    named.pop("payer_participant_id")
+    by_name = ExpenseWrite(**named, payer_name="  Gabi  ")
+    assert by_id.payer_participant_id == payer_id
+    assert by_id.payer_name is None
+    assert by_name.payer_name == "Gabi"
+    assert by_name.payer_participant_id is None
+
+    with pytest.raises(ValidationError):
+        ExpenseWrite(**named)
+    with pytest.raises(ValidationError):
+        ExpenseWrite(**expense_payload(payer_name="Gabi"))
+    with pytest.raises(ValidationError):
+        ParticipantRename(display_name="   ")

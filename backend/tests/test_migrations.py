@@ -2,9 +2,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from expense_tracker.services import seed_default_group
@@ -120,16 +122,16 @@ def test_upgrade_keeps_household_identity_and_bootstrap_adds_ja(
         category_id = connection.execute(
             text("SELECT id FROM categories WHERE name = 'Zakupy spożywcze'")
         ).scalar_one()
-    payer_id = uuid4()
     expense_id = uuid4()
-    with migration_engine.begin() as connection:
-        connection.execute(
+    with migration_engine.connect() as connection:
+        payer_id = connection.execute(
             text(
-                "INSERT INTO group_participants (id, group_id, display_name) "
-                "VALUES (:id, :group_id, 'Ja')"
+                "SELECT id FROM group_participants "
+                "WHERE group_id = :group_id AND display_name = 'Ja'"
             ),
-            {"id": payer_id, "group_id": household_id},
-        )
+            {"group_id": household_id},
+        ).scalar_one()
+    with migration_engine.begin() as connection:
         connection.execute(
             text(
                 "INSERT INTO expenses ("
@@ -180,4 +182,137 @@ def test_upgrade_keeps_household_identity_and_bootstrap_adds_ja(
         assert (
             connection.execute(text("SELECT count(*) FROM categories")).scalar_one()
             == 5
+        )
+
+
+def test_name_key_migration_keeps_colliding_people_and_their_expenses(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "f3a8c1d4e6b2")
+    home_id = uuid4()
+    trip_id = uuid4()
+    first_id = uuid4()
+    second_id = uuid4()
+    trip_payer_id = uuid4()
+    expense_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO groups (id, name) VALUES (:home, 'Dom'), (:trip, 'Wyjazd')"
+            ),
+            {"home": home_id, "trip": trip_id},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO group_participants "
+                "(id, group_id, display_name, created_at) VALUES "
+                "(:first, :home, 'Hania', '2024-01-01T00:00:00Z'), "
+                "(:second, :home, ' hania ', '2024-06-01T00:00:00Z'), "
+                "(:trip_payer, :trip, 'Hania', '2024-01-01T00:00:00Z')"
+            ),
+            {
+                "first": first_id,
+                "second": second_id,
+                "trip_payer": trip_payer_id,
+                "home": home_id,
+                "trip": trip_id,
+            },
+        )
+        category_id = connection.execute(
+            text("SELECT id FROM categories WHERE name = 'Pozostałe'")
+        ).scalar_one()
+        connection.execute(
+            text(
+                "INSERT INTO expenses ("
+                "id, group_id, payer_participant_id, category_id, title, "
+                "purchase_date, total_minor"
+                ") VALUES ("
+                ":id, :group_id, :payer_id, :category_id, 'Bilet', "
+                "'2024-06-02', 2500)"
+            ),
+            {
+                "id": expense_id,
+                "group_id": home_id,
+                "payer_id": second_id,
+                "category_id": category_id,
+            },
+        )
+
+    command.upgrade(config, "head")
+    with migration_engine.connect() as connection:
+        rows = (
+            connection.execute(
+                text(
+                    "SELECT id, display_name, name_key, retired_at IS NULL AS active "
+                    "FROM group_participants WHERE group_id = :group_id "
+                    "ORDER BY created_at, id"
+                ),
+                {"group_id": home_id},
+            )
+            .mappings()
+            .all()
+        )
+        assert [row["id"] for row in rows] == [first_id, second_id]
+        assert rows[0]["display_name"] == "Hania"
+        assert rows[0]["name_key"] == "hania"
+        assert rows[0]["active"] is True
+        assert rows[1]["display_name"] == " hania  (2)"
+        assert rows[1]["active"] is True
+        assert rows[1]["name_key"] == "hania (2)"
+        trip_key = connection.execute(
+            text("SELECT name_key FROM group_participants WHERE id = :id"),
+            {"id": trip_payer_id},
+        ).scalar_one()
+        assert trip_key == "hania"
+        payer_name = connection.execute(
+            text(
+                "SELECT p.display_name FROM expenses AS e "
+                "JOIN group_participants AS p ON p.id = e.payer_participant_id "
+                "WHERE e.id = :id"
+            ),
+            {"id": expense_id},
+        ).scalar_one()
+        assert payer_name == " hania  (2)"
+        indexdef = connection.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE indexname = 'uq_group_participants_active_name'"
+            )
+        ).scalar_one()
+        assert "UNIQUE" in indexdef
+        assert "retired_at IS NULL" in indexdef
+
+    with pytest.raises(IntegrityError), migration_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO group_participants "
+                "(id, group_id, display_name, name_key) "
+                "VALUES (:id, :group_id, 'Hania', 'hania')"
+            ),
+            {"id": uuid4(), "group_id": home_id},
+        )
+
+    command.downgrade(config, "f3a8c1d4e6b2")
+    with migration_engine.connect() as connection:
+        kept = (
+            connection.execute(
+                text(
+                    "SELECT display_name FROM group_participants "
+                    "WHERE group_id = :group_id ORDER BY created_at, id"
+                ),
+                {"group_id": home_id},
+            )
+            .scalars()
+            .all()
+        )
+        assert kept == ["Hania", " hania  (2)"]
+        assert (
+            connection.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_name = 'group_participants' AND column_name = 'name_key'"
+                )
+            ).first()
+            is None
         )
