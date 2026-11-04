@@ -8,6 +8,7 @@ test("parses decimal amounts exactly into integer minor units", () => {
   assert.equal(parseAmount(" 42,9 "), 4290);
   assert.equal(parseAmount("100"), 10000);
   assert.equal(parseAmount("0,10") + parseAmount("0,20"), 30);
+  assert.equal(parseAmount("999999999,99"), 99_999_999_999);
 });
 
 test("rejects invalid, negative, zero and overly precise amounts", () => {

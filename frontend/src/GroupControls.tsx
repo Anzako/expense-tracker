@@ -97,6 +97,8 @@ export function useGroupSwipe(onSwipe: (direction: SwipeDirection) => void) {
     if (!event.isPrimary) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if (isSwipeBlocked(event.target)) return;
+    // The outer 32px belong to the system back gesture.
+    if (event.clientX < 32 || event.clientX > window.innerWidth - 32) return;
     start.current = {
       x: event.clientX,
       y: event.clientY,
@@ -112,11 +114,11 @@ export function useGroupSwipe(onSwipe: (direction: SwipeDirection) => void) {
     }
     const dx = event.clientX - origin.x;
     const dy = event.clientY - origin.y;
-    if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-    if (Math.abs(dx) <= Math.abs(dy)) {
+    if (Math.abs(dy) > Math.abs(dx)) {
       start.current = null;
       return;
     }
+    if (swipeDirection(dx, dy) == null) return;
     origin.horizontal = true;
     event.currentTarget.style.userSelect = "none";
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -161,7 +163,9 @@ export function GroupSwitcher({
     const nextIndex = groupIndexAfterSwipe(groups.length, index, direction);
     if (nextIndex === index) return;
     const next = groups[nextIndex];
-    if (next) onSelect(next);
+    if (!next) return;
+    onSelect(next);
+    document.getElementById(`group-tab-${next.id}`)?.focus();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -196,7 +200,7 @@ export function GroupSwitcher({
           type="button"
           className="group-arrow"
           aria-label="Poprzednia grupa"
-          aria-disabled={atStart}
+          disabled={atStart}
           onClick={() => move("previous")}
         >
           <GroupIcon name="left" />
@@ -216,7 +220,7 @@ export function GroupSwitcher({
           type="button"
           className="group-arrow"
           aria-label="Następna grupa"
-          aria-disabled={atEnd}
+          disabled={atEnd}
           onClick={() => move("next")}
         >
           <GroupIcon name="right" />

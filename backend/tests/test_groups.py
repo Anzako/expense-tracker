@@ -6,12 +6,13 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext
 from expense_tracker.errors import Conflict, NotFound
+from expense_tracker.models import Group
 from expense_tracker.schemas import MAX_MINOR, GroupCreate, GroupUpdate
 from expense_tracker.services import (
     GROUP_VERSION_CONFLICT,
@@ -283,6 +284,59 @@ def test_database_rejects_non_positive_budget_and_unknown_kind(
             {"id": uuid4()},
         )
         db_session.flush()
+
+
+def test_second_session_loses_the_same_group_version(
+    clean_database: None, engine: Engine
+) -> None:
+    del clean_database
+    access = AccessContext()
+    with Session(engine) as setup:
+        group = create_group(setup, GroupCreate(name="Dom"), access)
+        setup.commit()
+        group_id = group.id
+
+    winner = Session(engine)
+    loser = Session(engine)
+    try:
+        saved = update_group(
+            winner,
+            group_id,
+            GroupUpdate(
+                name="Wygrany",
+                kind="home",
+                monthly_budget_minor=100,
+                version=1,
+            ),
+            access,
+        )
+        winner.commit()
+        assert saved.version == 2
+        with pytest.raises(Conflict, match=GROUP_VERSION_CONFLICT):
+            update_group(
+                loser,
+                group_id,
+                GroupUpdate(
+                    name="Przegrany",
+                    kind="trip",
+                    monthly_budget_minor=50,
+                    version=1,
+                ),
+                access,
+            )
+    finally:
+        winner.rollback()
+        loser.rollback()
+        winner.close()
+        loser.close()
+
+    with Session(engine) as check:
+        stored = check.get(Group, group_id)
+        assert stored is not None
+        assert stored.name == "Wygrany"
+        assert stored.kind == "home"
+        assert stored.monthly_budget_minor == 100
+        assert stored.version == 2
 
 
 def test_schema_still_rejects_a_float_budget() -> None:

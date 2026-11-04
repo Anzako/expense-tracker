@@ -1569,7 +1569,10 @@ form select {
 }
 main {
   touch-action: pan-y;
-  overscroll-behavior-x: none;
+}
+main :is(input, textarea, select) {
+  touch-action: auto;
+  user-select: text;
 }
 .page-heading,
 .period-bar,
@@ -1604,7 +1607,7 @@ main {
   color: #245c43;
   padding: 0;
 }
-.group-arrow[aria-disabled="true"] {
+.group-arrow:disabled {
   opacity: 0.35;
 }
 .group-current {

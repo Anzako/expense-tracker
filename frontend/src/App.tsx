@@ -810,6 +810,7 @@ export default function App() {
   }
   const groupIndex = groups.findIndex((item) => item.id === group?.id);
   const swipeHandlers = useGroupSwipe((direction) => {
+    if (page === "settings") return;
     const nextIndex = groupIndexAfterSwipe(
       groups.length,
       groupIndex,
