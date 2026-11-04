@@ -5,10 +5,13 @@ export function parseAmount(input: string): number {
     throw new Error(
       "Wpisz kwotę, np. 42,90 (maksymalnie 2 miejsca po przecinku).",
     );
-  const amount =
-    Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  if (amount <= 0) throw new Error("Kwota musi być większa od zera.");
-  return amount;
+  const cents = (match[2] ?? "").padEnd(2, "0");
+  const minor = BigInt(match[1]) * 100n + BigInt(cents);
+  if (minor <= 0n) throw new Error("Kwota musi być większa od zera.");
+  if (minor > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("Kwota jest za duża.");
+  }
+  return Number(minor);
 }
 
 /** Format grosze for the amount field, without floating-point division. */

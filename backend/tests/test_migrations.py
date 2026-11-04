@@ -316,3 +316,62 @@ def test_name_key_migration_keeps_colliding_people_and_their_expenses(
             ).first()
             is None
         )
+
+
+def test_budget_migration_keeps_groups_and_widens_kind(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "a91c4e7b2d58")
+    group_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name, kind) VALUES (:id, 'Dom', 'home')"),
+            {"id": group_id},
+        )
+    with pytest.raises(IntegrityError), migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name, kind) VALUES (:id, 'Ja', 'personal')"),
+            {"id": uuid4()},
+        )
+    command.upgrade(config, "head")
+    with migration_engine.begin() as connection:
+        row = connection.execute(
+            text("SELECT name, kind, monthly_budget_minor FROM groups WHERE id = :id"),
+            {"id": group_id},
+        ).one()
+        assert tuple(row) == ("Dom", "home", None)
+        connection.execute(
+            text(
+                "UPDATE groups SET kind = 'personal', monthly_budget_minor = 1500 "
+                "WHERE id = :id"
+            ),
+            {"id": group_id},
+        )
+    with pytest.raises(IntegrityError), migration_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE groups SET monthly_budget_minor = 0 WHERE id = :id"),
+            {"id": group_id},
+        )
+    command.downgrade(config, "a91c4e7b2d58")
+    with migration_engine.connect() as connection:
+        row = connection.execute(
+            text("SELECT kind FROM groups WHERE id = :id"),
+            {"id": group_id},
+        ).one()
+        assert row.kind == "other"
+        assert (
+            connection.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_name = 'groups' "
+                    "AND column_name = 'monthly_budget_minor'"
+                )
+            ).first()
+            is None
+        )
+    with pytest.raises(IntegrityError), migration_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE groups SET kind = 'personal' WHERE id = :id"),
+            {"id": group_id},
+        )

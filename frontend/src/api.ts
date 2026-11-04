@@ -1,10 +1,24 @@
+import type { GroupKind } from "./groups";
+
 export type Group = {
   id: string;
   name: string;
   kind: string;
   currency: string;
+  monthly_budget_minor: number | null;
+  version: number;
   created_at: string;
   updated_at: string;
+};
+
+export type GroupInput = {
+  name: string;
+  kind: GroupKind;
+  monthly_budget_minor: number | null;
+};
+
+export type GroupUpdateInput = GroupInput & {
+  version: number;
 };
 
 export type Participant = {
@@ -88,6 +102,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listGroups(): Promise<Group[]> {
   return request("/api/groups");
+}
+
+export function createGroup(payload: GroupInput): Promise<Group> {
+  return request("/api/groups", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateGroup(
+  groupId: string,
+  payload: GroupUpdateInput,
+): Promise<Group> {
+  return request(`/api/groups/${groupId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function listParticipants(groupId: string): Promise<Participant[]> {

@@ -3,6 +3,7 @@ import type { FocusEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import {
   ApiError,
   createExpense,
+  createGroup,
   createParticipant,
   deleteExpense,
   listExpenses,
@@ -11,8 +12,24 @@ import {
   renameParticipant,
   retireParticipant,
   updateExpense,
+  updateGroup,
 } from "./api";
 import type { ExpenseInput, Group, Participant } from "./api";
+import {
+  GroupSettings,
+  GroupSwitcher,
+  NewGroupDialog,
+  useGroupSwipe,
+} from "./GroupControls";
+import type { GroupDraft } from "./GroupControls";
+import {
+  SELECTED_GROUP_STORAGE_KEY,
+  budgetRemainingMinor,
+  budgetSpentPercent,
+  groupIndexAfterSwipe,
+  groupKindLabel,
+  selectedGroupId,
+} from "./groups";
 import { formatMoney, minorToInput, parseAmount } from "./money";
 import {
   activeNameTaken,
@@ -669,19 +686,21 @@ function PeoplePanel({
   );
 }
 
+type AppPage = "overview" | "expenses" | "people" | "settings";
+
 export default function App() {
+  const [groups, setGroups] = useState<Group[]>([]);
   const [group, setGroup] = useState<Group | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [page, setPage] = useState<"overview" | "expenses" | "people">(
-    "overview",
-  );
+  const [page, setPage] = useState<AppPage>("overview");
   const [month, setMonth] = useState(() =>
     formatLocalDate(new Date()).slice(0, 7),
   );
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [showNewGroup, setShowNewGroup] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
@@ -690,20 +709,22 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     listGroups()
-      .then(async (groups) => {
+      .then((rows) => {
         if (cancelled) return;
-        if (groups.length === 0) {
-          setError(
-            "Brak grupy. W katalogu backend uruchom: uv run python -m expense_tracker.bootstrap",
-          );
+        setGroups(rows);
+        if (rows.length === 0) {
+          setGroup(null);
           setLoading(false);
           return;
         }
-        const current = groups[0];
-        const people = await listParticipants(current.id);
-        if (cancelled) return;
-        setGroup(current);
-        setParticipants(people);
+        let stored: string | null = null;
+        try {
+          stored = window.localStorage.getItem(SELECTED_GROUP_STORAGE_KEY);
+        } catch {
+          // Private mode can throw. An empty value falls back to the first group.
+        }
+        const id = selectedGroupId(rows, stored);
+        setGroup(rows.find((item) => item.id === id) ?? rows[0]);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -717,9 +738,37 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!group) return;
+    try {
+      window.localStorage.setItem(SELECTED_GROUP_STORAGE_KEY, group.id);
+    } catch {
+      // Private mode can reject storage. The choice still lasts for this visit.
+    }
+  }, [group]);
+  useEffect(() => {
+    if (!group) {
+      setParticipants([]);
+      return;
+    }
+    let cancelled = false;
+    setParticipants([]);
+    listParticipants(group.id)
+      .then((people) => {
+        if (!cancelled) setParticipants(people);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(errorText(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [group?.id]);
+  useEffect(() => {
+    if (!group) return;
     let cancelled = false;
     setLoading(true);
-    listExpenses(group.id, month)
+    setExpenses([]);
+    const groupId = group.id;
+    listExpenses(groupId, month)
       .then((rows) => {
         if (cancelled) return;
         setExpenses(
@@ -744,7 +793,66 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [group, month, reloadToken]);
+  }, [group?.id, month, reloadToken]);
+  function selectGroup(next: Group) {
+    const sameGroup = group?.id === next.id;
+    setGroup(next);
+    if (sameGroup) return;
+    setExpenses([]);
+    setParticipants([]);
+    setCategory("all");
+    setQuery("");
+    setNotice("");
+    setError("");
+    setShowForm(false);
+    setEditing(null);
+    setLoading(true);
+  }
+  const groupIndex = groups.findIndex((item) => item.id === group?.id);
+  const swipeHandlers = useGroupSwipe((direction) => {
+    if (page === "settings") return;
+    const nextIndex = groupIndexAfterSwipe(
+      groups.length,
+      groupIndex,
+      direction,
+    );
+    const next = groups[nextIndex];
+    if (next && next.id !== group?.id) selectGroup(next);
+  });
+  async function addGroup(draft: GroupDraft) {
+    const created = await createGroup(draft);
+    setGroups((current) =>
+      current.some((item) => item.id === created.id)
+        ? current
+        : [...current, created],
+    );
+    selectGroup(created);
+    setPage("overview");
+    setNotice(`Dodano grupę „${created.name}”.`);
+  }
+  async function saveGroup(draft: GroupDraft) {
+    if (!group) throw new Error("Brak grupy.");
+    try {
+      const saved = await updateGroup(group.id, {
+        ...draft,
+        version: group.version,
+      });
+      setGroups((current) =>
+        current.map((item) => (item.id === saved.id ? saved : item)),
+      );
+      setGroup(saved);
+      setPage("overview");
+      setNotice("Zapisano ustawienia grupy.");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        const fresh = await listGroups();
+        setGroups(fresh);
+        setGroup(fresh.find((item) => item.id === group.id) ?? null);
+        setError(err.message);
+      }
+      throw err;
+    }
+  }
   async function saveExpense(payload: ExpenseInput) {
     if (!group) throw new Error("Brak grupy.");
     if (editing) {
@@ -812,13 +920,15 @@ export default function App() {
   }
   const monthly = expenses.filter((e) => e.date.startsWith(month));
   const total = monthly.reduce((sum, e) => sum + e.amount, 0);
+  const budget = group?.monthly_budget_minor ?? null;
+  const remaining = budget == null ? null : budgetRemainingMinor(total, budget);
+  const budgetPercent =
+    budget == null ? null : budgetSpentPercent(total, budget);
   // TODO(accounts): „Ja” means the local user until logins exist. Renaming
   // that person drops this total and the TY avatar.
   const paidByMe = monthly
     .filter((e) => e.payer === "Ja")
     .reduce((sum, e) => sum + e.amount, 0);
-  const budget = 450000;
-  const remaining = budget - total;
   const categoryTotals = categories.map((c) => ({
     ...c,
     total: monthly
@@ -851,7 +961,7 @@ export default function App() {
     participants.length === 0
       ? "W tej grupie nie ma uczestnika. Wpisz imię przy wydatku albo dodaj osobę w sekcji Osoby."
       : "";
-  function navigate(next: "overview" | "expenses" | "people") {
+  function navigate(next: AppPage) {
     setPage(next);
     setCategory("all");
     setQuery("");
@@ -880,7 +990,11 @@ export default function App() {
           </span>
           <div>
             <strong>{group?.name ?? "Grupa"}</strong>
-            <span>{peopleLabel(participants.length)}</span>
+            <span>
+              {group ? groupKindLabel(group.kind) : "Grupa"}
+              {" · "}
+              {peopleLabel(participants.length)}
+            </span>
           </div>
           <span className="status-dot" />
         </div>
@@ -921,7 +1035,7 @@ export default function App() {
           </div>
         </div>
       </aside>
-      <main>
+      <main {...swipeHandlers}>
         <header className="topbar">
           <div className="breadcrumb">
             {group?.name ?? "Grupa"} <Icon name="arrow" size={13} />
@@ -930,7 +1044,9 @@ export default function App() {
                 ? "Przegląd"
                 : page === "expenses"
                   ? "Wydatki"
-                  : "Osoby"}
+                  : page === "people"
+                    ? "Osoby"
+                    : "Ustawienia"}
             </strong>
           </div>
           <span className="demo-pill">
@@ -938,6 +1054,15 @@ export default function App() {
           </span>
         </header>
         <div className="page-content">
+          <GroupSwitcher
+            groups={groups}
+            group={group}
+            onSelect={selectGroup}
+            onCreate={() => setShowNewGroup(true)}
+            onOpenSettings={() => {
+              if (group) setPage("settings");
+            }}
+          />
           <div className="page-heading">
             <div>
               <span className="eyebrow">
@@ -948,29 +1073,53 @@ export default function App() {
                   ? "Wszystko pod kontrolą."
                   : page === "expenses"
                     ? "Każdy wydatek ma swoje miejsce."
-                    : "Kto jest w tej grupie."}
+                    : page === "people"
+                      ? "Kto jest w tej grupie."
+                      : "Ustawienia tej grupy."}
               </h1>
               <p>
                 {page === "people"
                   ? "Dodaj, zmień nazwę albo wycofaj osobę."
-                  : "Wasze wydatki, jeden przejrzysty widok."}
+                  : page === "settings"
+                    ? "Zmień nazwę, rodzaj albo budżet miesięczny."
+                    : "Wasze wydatki, jeden przejrzysty widok."}
               </p>
             </div>
-            <button
-              className="primary"
-              onClick={() => {
-                setEditing(null);
-                setShowForm(true);
-              }}
-            >
-              <Icon name="plus" size={19} />
-              Dodaj wydatek
-            </button>
+            {group && (
+              <button
+                className="primary"
+                onClick={() => {
+                  setEditing(null);
+                  setShowForm(true);
+                }}
+              >
+                <Icon name="plus" size={19} />
+                Dodaj wydatek
+              </button>
+            )}
           </div>
           {error && (
             <div className="banner-error" role="alert">
               {error}
             </div>
+          )}
+          {!group && !loading && !error && (
+            <section className="panel empty-groups">
+              <div className="empty-state">
+                <h3>Nie ma jeszcze żadnej grupy</h3>
+                <p>
+                  Dodaj dom, wydatki osobiste albo wyjazd. Każda ma własne osoby
+                  i wydatki.
+                </p>
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={() => setShowNewGroup(true)}
+                >
+                  Nowa grupa
+                </button>
+              </div>
+            </section>
           )}
           {page === "people" && group && (
             <PeoplePanel
@@ -980,7 +1129,10 @@ export default function App() {
               onRetire={retirePerson}
             />
           )}
-          {page !== "people" && (
+          {page === "settings" && group && (
+            <GroupSettings group={group} onSave={saveGroup} />
+          )}
+          {group && page !== "people" && page !== "settings" && (
             <>
               <div className="period-bar">
                 <div>
@@ -1046,27 +1198,55 @@ export default function App() {
                   <div className="card-decoration" />
                 </article>
                 <article className="stat-card">
-                  <div className="stat-top">
-                    <span>Pozostało w budżecie</span>
-                    <span className="mini-icon">
-                      <Icon name="leaf" size={19} />
-                    </span>
-                  </div>
-                  <strong
-                    className={`stat-value ${remaining < 0 ? "negative" : ""}`}
-                  >
-                    {showMoney(remaining)}
-                  </strong>
-                  <div className="budget-track">
-                    <span
-                      style={{
-                        width: `${Math.min(100, (total / budget) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="stat-foot">
-                    Budżet przykładowy: {showMoney(budget)}
-                  </div>
+                  {budget != null &&
+                  remaining != null &&
+                  budgetPercent != null ? (
+                    <>
+                      <div className="stat-top">
+                        <span>Pozostało w budżecie</span>
+                        <span className="mini-icon">
+                          <Icon name="leaf" size={19} />
+                        </span>
+                      </div>
+                      <strong
+                        className={`stat-value ${remaining < 0 ? "negative" : ""}`}
+                      >
+                        {showMoney(remaining)}
+                      </strong>
+                      <div
+                        className="budget-track"
+                        role="meter"
+                        aria-label="Wykorzystanie budżetu"
+                        aria-valuemin={0}
+                        aria-valuemax={budget}
+                        aria-valuenow={Math.min(Math.max(total, 0), budget)}
+                      >
+                        <span style={{ width: `${budgetPercent}%` }} />
+                      </div>
+                      <div className="stat-foot">
+                        Budżet: {showMoney(budget)}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="stat-top">
+                        <span>Podsumowanie wydatków</span>
+                        <span className="mini-icon">
+                          <Icon name="leaf" size={19} />
+                        </span>
+                      </div>
+                      <strong className="stat-value">{showMoney(total)}</strong>
+                      <div className="stat-foot">
+                        {polishPhrase(
+                          monthly.length,
+                          "wydatek",
+                          "wydatki",
+                          "wydatków",
+                        )}{" "}
+                        w tym miesiącu. Ta grupa nie ma budżetu.
+                      </div>
+                    </>
+                  )}
                 </article>
                 <article className="stat-card">
                   <div className="stat-top">
@@ -1326,6 +1506,12 @@ export default function App() {
           </footer>
         </div>
       </main>
+      {showNewGroup && (
+        <NewGroupDialog
+          onClose={() => setShowNewGroup(false)}
+          onCreate={addGroup}
+        />
+      )}
       {showForm && (
         <ExpenseForm
           key={editing?.id ?? "new"}

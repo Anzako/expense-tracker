@@ -11,9 +11,12 @@ from expense_tracker.errors import Conflict, InvalidData, NotFound
 from expense_tracker.models import Category, Expense, Group, GroupParticipant
 from expense_tracker.names import normalise_display_name, participant_name_key
 from expense_tracker.schemas import (
+    BUDGET_OUT_OF_RANGE,
+    MAX_MINOR,
     ExpenseRead,
     ExpenseWrite,
     GroupCreate,
+    GroupUpdate,
     ParticipantCreate,
     ParticipantRename,
 )
@@ -32,6 +35,10 @@ ACTIVE_NAME_INDEX = "uq_group_participants_active_name"
 
 DEFAULT_GROUP_NAME = "Nasze gospodarstwo"
 DEFAULT_PARTICIPANT_NAME = "Ja"
+GROUP_VERSION_CONFLICT = (
+    "Ta grupa została zmieniona w innym miejscu. Odśwież widok i spróbuj ponownie."
+)
+BUDGET_NOT_INTEGER = "Budżet podaj w całkowitych groszach."
 
 
 @dataclass(frozen=True)
@@ -43,19 +50,74 @@ class SavedParticipant:
 
 
 def list_groups(session: Session, access: AccessContext) -> list[Group]:
-    """Every group is visible. Later this filters by ``access.user_id``."""
+    # TODO(accounts): filter by membership of access.user_id.
+    # Until accounts exist, every group on this machine is listed.
     _ = access.user_id
     return list(session.scalars(select(Group).order_by(Group.created_at, Group.id)))
 
 
 def create_group(session: Session, data: GroupCreate, access: AccessContext) -> Group:
-    """Create a group. The owner id will be stored once accounts exist."""
+    """Create a group and its first participant, „Ja”.
+
+    The caller commits. A second call with the same name is another group.
+    """
+    # TODO(accounts): store access.user_id as the creator and add a membership.
+    # Until accounts exist, any caller on the local network can create a group.
     _ = access.user_id
-    group = Group(name=data.name, kind=data.kind, currency="PLN")
+    group = Group(
+        name=data.name,
+        kind=data.kind,
+        currency="PLN",
+        monthly_budget_minor=_budget_minor(data.monthly_budget_minor),
+    )
     session.add(group)
+    session.flush()
+    _participant_for_name(
+        session,
+        group.id,
+        DEFAULT_PARTICIPANT_NAME,
+        reuse_active=True,
+    )
+    session.refresh(group)
+    return group
+
+
+def update_group(
+    session: Session,
+    group_id: UUID,
+    data: GroupUpdate,
+    access: AccessContext,
+) -> Group:
+    """Replace the name, kind and budget when ``version`` still matches.
+
+    ``monthly_budget_minor`` is stored as given, including ``None`` to clear
+    the budget. The row is locked so two phones cannot both win the same
+    version. The caller commits.
+    """
+    group = require_group(session, group_id, access)
+    session.execute(select(Group).where(Group.id == group_id).with_for_update())
+    session.refresh(group)
+    if group.version != data.version:
+        raise Conflict(GROUP_VERSION_CONFLICT)
+    group.name = data.name
+    group.kind = data.kind
+    group.monthly_budget_minor = _budget_minor(data.monthly_budget_minor)
+    group.version += 1
+    group.updated_at = datetime.now(UTC)
     session.flush()
     session.refresh(group)
     return group
+
+
+def _budget_minor(amount: int | None) -> int | None:
+    """Accept a positive grosze amount or ``None``. Reject floats and bools."""
+    if amount is None:
+        return None
+    if isinstance(amount, bool) or not isinstance(amount, int):
+        raise InvalidData(BUDGET_NOT_INTEGER)
+    if amount <= 0 or amount > MAX_MINOR:
+        raise InvalidData(BUDGET_OUT_OF_RANGE)
+    return amount
 
 
 def list_participants(
