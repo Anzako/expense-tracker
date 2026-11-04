@@ -9,18 +9,21 @@ Active participants in one group must have a unique name after normalisation
 that form. A partial unique index enforces it where ``retired_at IS NULL``.
 Retired rows may share a key so a person can be added again later.
 
-Existing rows are kept. Display names are not rewritten and nobody is retired
-or deleted. If several active rows in one group normalise to the same key,
-the earliest (``created_at``, then ``id``) keeps the plain key. Each later
-row keeps its display name and expenses, and receives ``name_key`` equal to
-the plain key, a newline, and its id. That key cannot be produced by
-normalising a typed name, so new writes still collide with the earliest row
-instead of creating another duplicate. A display name that normalises to an
-empty key (not expected: the name is already non-blank) is stored as
-``id:<uuid>`` so the row still loads.
+Existing rows are kept. Nobody is retired or deleted. Names that do not
+collide are left unchanged. If several active rows in one group normalise to
+the same key, the earliest (``created_at``, then ``id``) keeps its name. Each
+later row stays active, keeps its expenses, and gets a visible suffix
+`` (2)``, `` (3)``, and so on, so the people list can tell them apart.
+The table is locked for the backfill so a concurrent write cannot leave a
+null or a duplicate key. A display name that normalises to an empty key
+(not expected: the name is already non-blank) is stored as ``id:<uuid>``.
+
+The trigger fills ``name_key`` only when the insert omitted it. Application
+writes set the key themselves.
 
 Downgrade drops the key, the index, the check, and the trigger functions.
-It does not restore anything else and does not un-retire participants.
+It does not undo a suffix added to a duplicate name and does not un-retire
+anyone.
 
 """
 
@@ -29,7 +32,12 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-from expense_tracker.names import participant_name_key
+from expense_tracker.names import (
+    FILL_NAME_KEY_FUNCTION_SQL,
+    PARTICIPANT_NAME_KEY_FUNCTION_SQL,
+    distinct_active_name,
+    participant_name_key,
+)
 
 revision: str = "a91c4e7b2d58"
 down_revision: str | Sequence[str] | None = "f3a8c1d4e6b2"
@@ -39,6 +47,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Upgrade schema."""
+    op.execute("LOCK TABLE group_participants IN SHARE ROW EXCLUSIVE MODE")
     op.add_column(
         "group_participants",
         sa.Column("name_key", sa.String(length=160), nullable=True),
@@ -57,50 +66,8 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("retired_at IS NULL"),
     )
-    op.execute(
-        """
-        CREATE FUNCTION participant_name_key(raw text)
-        RETURNS text
-        LANGUAGE sql
-        IMMUTABLE
-        PARALLEL SAFE
-        AS $$
-            SELECT lower(
-                regexp_replace(
-                    regexp_replace(
-                        coalesce(raw, ''),
-                        '^[[:space:]]+|[[:space:]]+$',
-                        '',
-                        'g'
-                    ),
-                    '[[:space:]]+',
-                    ' ',
-                    'g'
-                )
-            );
-        $$
-        """
-    )
-    op.execute(
-        """
-        CREATE FUNCTION group_participants_fill_name_key()
-        RETURNS trigger
-        LANGUAGE plpgsql
-        AS $$
-        BEGIN
-            IF TG_OP = 'INSERT' THEN
-                IF NEW.name_key IS NULL OR btrim(NEW.name_key) = '' THEN
-                    NEW.name_key := participant_name_key(NEW.display_name);
-                END IF;
-            ELSIF NEW.display_name IS DISTINCT FROM OLD.display_name
-                  AND NEW.name_key IS NOT DISTINCT FROM OLD.name_key THEN
-                NEW.name_key := participant_name_key(NEW.display_name);
-            END IF;
-            RETURN NEW;
-        END;
-        $$
-        """
-    )
+    op.execute(PARTICIPANT_NAME_KEY_FUNCTION_SQL)
+    op.execute(FILL_NAME_KEY_FUNCTION_SQL)
     op.execute(
         """
         CREATE TRIGGER group_participants_fill_name_key
@@ -146,23 +113,38 @@ def _assign_name_keys() -> None:
         .all()
     )
     ordered = sorted(rows, key=lambda row: (row["created_at"], row["id"]))
-    assigned: dict[object, str] = {}
-    seen_active: set[tuple[object, str]] = set()
+    assigned: dict[object, tuple[str, str]] = {}
+    taken: dict[object, set[str]] = {}
     for row in ordered:
-        key = participant_name_key(row["display_name"]) or f"id:{row['id']}"
+        display_name = row["display_name"]
         if row["retired_at"] is None:
-            slot = (row["group_id"], key)
-            if slot in seen_active:
-                key = f"{key}\n{row['id']}"
+            group_taken = taken.setdefault(row["group_id"], set())
+            key = participant_name_key(display_name)
+            if not key:
+                key = f"id:{row['id']}"
+                group_taken.add(key)
+            elif key in group_taken:
+                display_name, key = distinct_active_name(display_name, group_taken)
+                group_taken.add(key)
             else:
-                seen_active.add(slot)
-        assigned[row["id"]] = key
+                group_taken.add(key)
+        else:
+            key = participant_name_key(display_name) or f"id:{row['id']}"
+        assigned[row["id"]] = (display_name, key)
     if not assigned:
         return
     connection.execute(
-        sa.text("UPDATE group_participants SET name_key = :name_key WHERE id = :id"),
+        sa.text(
+            "UPDATE group_participants "
+            "SET display_name = :display_name, name_key = :name_key "
+            "WHERE id = :id"
+        ),
         [
-            {"id": participant_id, "name_key": key}
-            for participant_id, key in assigned.items()
+            {
+                "id": participant_id,
+                "display_name": display_name,
+                "name_key": key,
+            }
+            for participant_id, (display_name, key) in assigned.items()
         ],
     )

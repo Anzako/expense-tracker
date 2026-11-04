@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FocusEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import {
   ApiError,
   createExpense,
@@ -18,6 +18,7 @@ import {
   activeNameTaken,
   choosePayer,
   findParticipantByName,
+  initialPayerField,
   normaliseParticipantName,
   participantNameKey,
 } from "./names";
@@ -194,17 +195,16 @@ function ExpenseForm({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [payerOpen, setPayerOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
   const localDate = formatLocalDate(new Date());
-  const initialPayer =
-    initial && participants.some((person) => person.id === initial.payerId)
-      ? initial.payerId
-      : (participants[0]?.id ?? null);
-  const [payerId, setPayerId] = useState<string | null>(initialPayer);
-  const [payerQuery, setPayerQuery] = useState(
-    initial?.payer ??
-      participants.find((person) => person.id === initialPayer)?.display_name ??
-      "",
+  const payerField = initialPayerField(
+    participants,
+    initial ? { payerId: initial.payerId, payer: initial.payer } : null,
   );
+  const [payerId, setPayerId] = useState<string | null>(payerField.payerId);
+  const [payerQuery, setPayerQuery] = useState(payerField.query);
+  const pinnedId = payerField.payerId;
+  const pinnedLabel = payerField.query;
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -225,36 +225,85 @@ function ExpenseForm({
       ? participantNameKey(person.display_name).includes(payerQueryKey)
       : true,
   );
-  let payerHint: string;
-  try {
-    const choice = choosePayer(participants, payerQuery, payerId);
-    if ("payer_participant_id" in choice) {
-      const person = participants.find(
-        (item) => item.id === choice.payer_participant_id,
-      );
-      payerHint = person
-        ? `Wybrano: ${person.display_name}.`
-        : "Wybrano istniejącą osobę.";
-    } else if (
-      initial &&
-      participantNameKey(choice.payer_name) ===
-        participantNameKey(initial.payer)
-    ) {
-      payerHint = "Ta osoba jest wycofana. Zapis przywróci ją do grupy.";
-    } else {
-      payerHint = `Nowa osoba: ${choice.payer_name}. Zapisze się razem z wydatkiem.`;
+  const payerChoice = (() => {
+    try {
+      return choosePayer(participants, payerQuery, payerId, pinnedLabel);
+    } catch {
+      return null;
     }
-  } catch {
-    payerHint = unavailableMessage || "Wskaż, kto zapłacił.";
+  })();
+  let payerHint = unavailableMessage || "Wskaż, kto zapłacił.";
+  if (payerChoice && "payer_participant_id" in payerChoice) {
+    const person = participants.find(
+      (item) => item.id === payerChoice.payer_participant_id,
+    );
+    const label =
+      person?.display_name ??
+      (payerChoice.payer_participant_id === pinnedId ? pinnedLabel : "");
+    payerHint = label ? `Wybrano: ${label}.` : "Wybrano istniejącą osobę.";
+  } else if (payerChoice) {
+    payerHint = `Nowa osoba: ${payerChoice.payer_name}. Zapisze się razem z wydatkiem.`;
   }
+  const activeIndex =
+    payerOptions.length === 0
+      ? 0
+      : Math.min(highlight, payerOptions.length - 1);
   function onPayerQuery(value: string) {
     setPayerQuery(value);
-    setPayerId(findParticipantByName(participants, value)?.id ?? null);
+    const match = findParticipantByName(participants, value);
+    if (match) {
+      setPayerId(match.id);
+    } else if (
+      pinnedId &&
+      participantNameKey(pinnedLabel) === participantNameKey(value)
+    ) {
+      setPayerId(pinnedId);
+    } else {
+      setPayerId(null);
+    }
+    setHighlight(0);
     setPayerOpen(true);
   }
   function pickPayer(person: Participant) {
     setPayerQuery(person.display_name);
     setPayerId(person.id);
+    setPayerOpen(false);
+  }
+  function onPayerKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!payerOpen) {
+        setPayerOpen(true);
+        setHighlight(0);
+      } else {
+        setHighlight((index) =>
+          Math.min(index + 1, Math.max(payerOptions.length - 1, 0)),
+        );
+      }
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!payerOpen) {
+        setPayerOpen(true);
+        setHighlight(0);
+      } else {
+        setHighlight((index) => Math.max(index - 1, 0));
+      }
+    } else if (
+      event.key === "Enter" &&
+      payerOpen &&
+      payerOptions[activeIndex]
+    ) {
+      event.preventDefault();
+      pickPayer(payerOptions[activeIndex]);
+    } else if (event.key === "Escape" && payerOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setPayerOpen(false);
+    }
+  }
+  function onPayerBlur(event: FocusEvent<HTMLDivElement>) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
     setPayerOpen(false);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -270,7 +319,7 @@ function ExpenseForm({
         throw new Error("Wybierz datę nie późniejszą niż dzisiaj.");
       }
       const amount = parseAmount(String(data.get("amount")));
-      const payer = choosePayer(participants, payerQuery, payerId);
+      const payer = choosePayer(participants, payerQuery, payerId, pinnedLabel);
       await onSave({
         title,
         total_minor: amount,
@@ -286,7 +335,18 @@ function ExpenseForm({
     }
   }
   return (
-    <dialog ref={ref} onCancel={onClose} aria-labelledby="form-title">
+    <dialog
+      ref={ref}
+      onCancel={(event) => {
+        if (payerOpen) {
+          event.preventDefault();
+          setPayerOpen(false);
+          return;
+        }
+        onClose();
+      }}
+      aria-labelledby="form-title"
+    >
       <div className="dialog-heading">
         <div>
           <span className="eyebrow">MAŁY KROK, WIĘCEJ PORZĄDKU</span>
@@ -348,20 +408,24 @@ function ExpenseForm({
             ))}
           </select>
         </label>
-        <div className="payer-field">
+        <div className="payer-field" onBlur={onPayerBlur}>
           <label>
             Kto zapłacił?
             <input
               role="combobox"
               aria-autocomplete="list"
               aria-expanded={payerOpen}
-              aria-controls="payer-options"
+              aria-controls={payerOpen ? "payer-options" : undefined}
+              aria-activedescendant={
+                payerOpen && payerOptions[activeIndex]
+                  ? `payer-option-${payerOptions[activeIndex].id}`
+                  : undefined
+              }
+              aria-describedby="payer-hint"
               value={payerQuery}
               onChange={(event) => onPayerQuery(event.target.value)}
+              onKeyDown={onPayerKeyDown}
               onFocus={() => setPayerOpen(true)}
-              onBlur={() => {
-                setTimeout(() => setPayerOpen(false), 120);
-              }}
               maxLength={100}
               placeholder="Wybierz albo wpisz imię"
               autoComplete="off"
@@ -374,13 +438,14 @@ function ExpenseForm({
               {payerOptions.length === 0 && (
                 <li className="payer-empty">Brak takiej osoby na liście.</li>
               )}
-              {payerOptions.map((person) => (
+              {payerOptions.map((person, index) => (
                 <li key={person.id} role="presentation">
                   <button
+                    id={`payer-option-${person.id}`}
                     type="button"
                     role="option"
-                    aria-selected={person.id === payerId}
-                    className={person.id === payerId ? "is-selected" : ""}
+                    aria-selected={index === activeIndex}
+                    className={index === activeIndex ? "is-selected" : ""}
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={() => pickPayer(person)}
                   >
@@ -390,7 +455,9 @@ function ExpenseForm({
               ))}
             </ul>
           )}
-          <p className="payer-hint">{payerHint}</p>
+          <p id="payer-hint" className="payer-hint" aria-live="polite">
+            {payerHint}
+          </p>
         </div>
         {error && (
           <p className="form-error" role="alert">
@@ -427,27 +494,39 @@ function PeoplePanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const request = useRef(false);
+
+  function begin(): boolean {
+    if (request.current) return false;
+    request.current = true;
+    setBusy(true);
+    return true;
+  }
+  function finish() {
+    request.current = false;
+    setBusy(false);
+  }
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const next = normaliseParticipantName(name);
-    if (!next) {
-      setError("Podaj imię uczestnika.");
-      return;
-    }
-    if (activeNameTaken(participants, next)) {
-      setError("W tej grupie jest już osoba o takiej nazwie.");
-      return;
-    }
-    setBusy(true);
+    if (!begin()) return;
     try {
+      const next = normaliseParticipantName(name);
+      if (!next) {
+        setError("Podaj imię uczestnika.");
+        return;
+      }
+      if (activeNameTaken(participants, next)) {
+        setError("W tej grupie jest już osoba o takiej nazwie.");
+        return;
+      }
       await onAdd(next);
       setName("");
       setError("");
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
@@ -456,47 +535,47 @@ function PeoplePanel({
     person: Participant,
   ) {
     event.preventDefault();
-    const next = normaliseParticipantName(draft);
-    if (!next) {
-      setError("Podaj imię uczestnika.");
-      return;
-    }
-    if (activeNameTaken(participants, next, person.id)) {
-      setError("W tej grupie jest już osoba o takiej nazwie.");
-      return;
-    }
-    setBusy(true);
+    if (!begin()) return;
     try {
+      const next = normaliseParticipantName(draft);
+      if (!next) {
+        setError("Podaj imię uczestnika.");
+        return;
+      }
+      if (activeNameTaken(participants, next, person.id)) {
+        setError("W tej grupie jest już osoba o takiej nazwie.");
+        return;
+      }
       await onRename(person.id, next);
       setEditingId(null);
       setError("");
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
   async function retire(person: Participant) {
-    if (participants.length <= 1) {
-      setError("Nie można wycofać ostatniej aktywnej osoby w grupie.");
-      return;
-    }
-    if (
-      !window.confirm(
-        `Wycofać „${person.display_name}”? Zostanie przy dotychczasowych wydatkach.`,
-      )
-    ) {
-      return;
-    }
-    setBusy(true);
+    if (!begin()) return;
     try {
+      if (participants.length <= 1) {
+        setError("Nie można wycofać ostatniej aktywnej osoby w grupie.");
+        return;
+      }
+      if (
+        !window.confirm(
+          `Wycofać „${person.display_name}”? Zostanie przy dotychczasowych wydatkach.`,
+        )
+      ) {
+        return;
+      }
       await onRetire(person.id);
       setError("");
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
@@ -707,6 +786,13 @@ export default function App() {
     setParticipants((current) =>
       current.map((person) => (person.id === id ? saved : person)),
     );
+    setExpenses((current) =>
+      current.map((expense) =>
+        expense.payerId === id
+          ? { ...expense, payer: saved.display_name }
+          : expense,
+      ),
+    );
   }
   async function retirePerson(id: string) {
     if (!group) throw new Error("Brak grupy.");
@@ -726,6 +812,8 @@ export default function App() {
   }
   const monthly = expenses.filter((e) => e.date.startsWith(month));
   const total = monthly.reduce((sum, e) => sum + e.amount, 0);
+  // TODO(accounts): „Ja” means the local user until logins exist. Renaming
+  // that person drops this total and the TY avatar.
   const paidByMe = monthly
     .filter((e) => e.payer === "Ja")
     .reduce((sum, e) => sum + e.amount, 0);
@@ -1156,6 +1244,7 @@ export default function App() {
                               })}
                             </td>
                             <td>
+                              {/* TODO(accounts): same „Ja” stand-in as the payment total. */}
                               <span
                                 className={`payer-avatar ${expense.payer === "Ja" ? "" : "other"}`}
                               >

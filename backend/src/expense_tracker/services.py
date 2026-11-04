@@ -24,6 +24,10 @@ PARTICIPANT_NOT_FOUND = "Nie znaleziono osoby."
 PARTICIPANT_ALREADY_RETIRED = "Ta osoba jest już wycofana."
 PARTICIPANT_RETIRED_RENAME = "Nie można zmienić nazwy wycofanej osoby."
 PARTICIPANT_NAME_REQUIRED = "Podaj imię uczestnika."
+RETIRED_PAYER_ON_UPDATE = (
+    "Wycofanej osoby nie przywracam przy poprawianiu wydatku. "
+    "Wybierz aktywną osobę albo zostaw dotychczasowego płatnika."
+)
 ACTIVE_NAME_INDEX = "uq_group_participants_active_name"
 
 DEFAULT_GROUP_NAME = "Nasze gospodarstwo"
@@ -102,11 +106,12 @@ def rename_participant(
     if participant.retired_at is not None:
         raise InvalidData(PARTICIPANT_RETIRED_RENAME)
     display_name, key = _name_parts(data.display_name)
-    if participant.name_key == key:
-        participant.display_name = display_name
-        session.flush()
-        return participant
-    if _active_by_key(session, group_id, key) is not None:
+    # An active row wins over a retired row with the same key. Renaming onto
+    # a retired name is allowed; that retired row stays retired.
+    if (
+        key != participant.name_key
+        and _active_by_key(session, group_id, key) is not None
+    ):
         raise Conflict(DUPLICATE_PARTICIPANT)
     participant.display_name = display_name
     participant.name_key = key
@@ -171,7 +176,7 @@ def create_expense(
     require_group(session, group_id, access)
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
-    payer = _resolve_payer(session, group_id, data)
+    payer = _resolve_payer(session, group_id, data, expense=None)
     expense = Expense(
         group_id=group_id,
         payer_participant_id=payer.id,
@@ -198,7 +203,7 @@ def update_expense(
     expense = _expense_in_group(session, group_id, expense_id)
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
-    payer = _resolve_payer(session, group_id, data)
+    payer = _resolve_payer(session, group_id, data, expense=expense)
     expense.title = data.title
     expense.total_minor = data.total_minor
     expense.purchase_date = data.purchase_date
@@ -249,12 +254,12 @@ def seed_default_group(session: Session) -> bool:
             .limit(1)
         )
         if active is None:
-            session.add(
-                GroupParticipant(
-                    group_id=group.id,
-                    display_name=DEFAULT_PARTICIPANT_NAME,
-                    name_key=participant_name_key(DEFAULT_PARTICIPANT_NAME),
-                )
+            # A retired „Ja” is restored instead of inserting a second row.
+            _participant_for_name(
+                session,
+                group.id,
+                DEFAULT_PARTICIPANT_NAME,
+                reuse_active=True,
             )
             changed = True
     if changed:
@@ -263,9 +268,18 @@ def seed_default_group(session: Session) -> bool:
 
 
 def _resolve_payer(
-    session: Session, group_id: UUID, data: ExpenseWrite
+    session: Session,
+    group_id: UUID,
+    data: ExpenseWrite,
+    *,
+    expense: Expense | None,
 ) -> GroupParticipant:
     if data.payer_participant_id is not None:
+        if (
+            expense is not None
+            and data.payer_participant_id == expense.payer_participant_id
+        ):
+            return _participant_in_group(session, group_id, data.payer_participant_id)
         return _payer(session, group_id, data.payer_participant_id)
     if data.payer_name is None:
         raise InvalidData("Wskaż płatnika: istniejącą osobę albo nowe imię.")
@@ -274,6 +288,7 @@ def _resolve_payer(
         group_id,
         data.payer_name,
         reuse_active=True,
+        reactivate=expense is None,
     )
     return payer
 
@@ -292,12 +307,15 @@ def _participant_for_name(
     raw_name: str,
     *,
     reuse_active: bool,
+    reactivate: bool = True,
 ) -> tuple[GroupParticipant, bool]:
-    """Return an active participant for this name and whether a row was restored.
+    """Return a participant for this name and whether a retired row was restored.
 
-    Active matches are reused only when ``reuse_active`` is set (expense payer
-    by name). Otherwise they are a conflict. A retired match is reactivated
-    instead of inserting a second row. The most recently retired row wins.
+    An active row is preferred over a retired row with the same key. Active
+    matches are reused only when ``reuse_active`` is set (expense payer by
+    name). Otherwise they are a conflict. A retired match is reactivated
+    instead of inserting a second row, except while updating an expense.
+    The most recently retired row wins.
     """
     display_name, key = _name_parts(raw_name)
     active = _active_by_key(session, group_id, key)
@@ -306,6 +324,8 @@ def _participant_for_name(
             return active, False
         raise Conflict(DUPLICATE_PARTICIPANT)
     retired = _retired_by_key(session, group_id, key)
+    if retired is not None and not reactivate:
+        raise InvalidData(RETIRED_PAYER_ON_UPDATE)
     if retired is not None:
         retired.retired_at = None
         try:

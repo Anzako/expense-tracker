@@ -1,16 +1,31 @@
-/** Participant names: trim, collapse whitespace, compare without letter case. */
+/** Participant names: trim, collapse whitespace, compare without letter case.
+
+The same rules as the Python service: U+00A0 and U+202F are spaces, and
+İ (U+0130) lowercases to i plus a combining dot.
+*/
 
 export type NamedPerson = {
   id: string;
   display_name: string;
 };
 
+const NBSP = "\u00a0";
+const NNBSP = "\u202f";
+const DOTTED_I = "\u0130";
+const DOTTED_I_LOWER = "i\u0307";
+
 export function normaliseParticipantName(name: string): string {
-  return name.trim().replace(/\s+/g, " ");
+  return name
+    .replaceAll(NBSP, " ")
+    .replaceAll(NNBSP, " ")
+    .trim()
+    .replace(/\s+/g, " ");
 }
 
 export function participantNameKey(name: string): string {
-  return normaliseParticipantName(name).toLocaleLowerCase("pl");
+  return normaliseParticipantName(name)
+    .replaceAll(DOTTED_I, DOTTED_I_LOWER)
+    .toLocaleLowerCase("pl");
 }
 
 export function findParticipantByName<T extends NamedPerson>(
@@ -36,20 +51,42 @@ export function activeNameTaken(
 export type PayerChoice =
   { payer_participant_id: string } | { payer_name: string };
 
-/** Prefer the tapped person. A typed existing name selects that person. */
+export type PayerField = {
+  payerId: string | null;
+  query: string;
+};
+
+/** Current display name of payerId. A retired payer keeps their own id. */
+export function initialPayerField(
+  participants: readonly NamedPerson[],
+  expense: { payerId: string; payer: string } | null,
+): PayerField {
+  if (!expense) {
+    const first = participants[0];
+    return { payerId: first?.id ?? null, query: first?.display_name ?? "" };
+  }
+  const current = participants.find((person) => person.id === expense.payerId);
+  if (current) return { payerId: current.id, query: current.display_name };
+  return { payerId: expense.payerId, query: expense.payer };
+}
+
+/** Keep the selected person when the text still matches them. */
 export function choosePayer(
   participants: readonly NamedPerson[],
   query: string,
   selectedId: string | null,
+  selectedLabel?: string | null,
 ): PayerChoice {
   const selected = selectedId
     ? participants.find((person) => person.id === selectedId)
     : undefined;
+  const label = selected?.display_name ?? selectedLabel ?? "";
   if (
-    selected &&
-    participantNameKey(selected.display_name) === participantNameKey(query)
+    selectedId &&
+    label &&
+    participantNameKey(label) === participantNameKey(query)
   ) {
-    return { payer_participant_id: selected.id };
+    return { payer_participant_id: selectedId };
   }
   const match = findParticipantByName(participants, query);
   if (match) return { payer_participant_id: match.id };

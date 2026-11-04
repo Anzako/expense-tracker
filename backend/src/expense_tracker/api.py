@@ -78,6 +78,16 @@ def get_participants(
     "/groups/{group_id}/participants",
     response_model=ParticipantRead,
     status_code=201,
+    responses={
+        200: {
+            "model": ParticipantRead,
+            "description": "Wznowiono wycofaną osobę o tym samym imieniu.",
+        },
+        201: {
+            "model": ParticipantRead,
+            "description": "Dodano nową osobę.",
+        },
+    },
 )
 def post_participant(
     group_id: UUID,

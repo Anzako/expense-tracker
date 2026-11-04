@@ -261,3 +261,9 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
     ]
     assert names == ["Hania Maria", "Beata Maria"]
     assert "Ola" not in names
+
+
+def test_create_participant_documents_both_success_statuses() -> None:
+    post = app.openapi()["paths"]["/api/groups/{group_id}/participants"]["post"]
+    assert "200" in post["responses"]
+    assert "201" in post["responses"]

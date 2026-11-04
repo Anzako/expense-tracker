@@ -257,9 +257,9 @@ def test_name_key_migration_keeps_colliding_people_and_their_expenses(
         assert rows[0]["display_name"] == "Hania"
         assert rows[0]["name_key"] == "hania"
         assert rows[0]["active"] is True
-        assert rows[1]["display_name"] == " hania "
+        assert rows[1]["display_name"] == " hania  (2)"
         assert rows[1]["active"] is True
-        assert rows[1]["name_key"] == f"hania\n{second_id}"
+        assert rows[1]["name_key"] == "hania (2)"
         trip_key = connection.execute(
             text("SELECT name_key FROM group_participants WHERE id = :id"),
             {"id": trip_payer_id},
@@ -273,7 +273,7 @@ def test_name_key_migration_keeps_colliding_people_and_their_expenses(
             ),
             {"id": expense_id},
         ).scalar_one()
-        assert payer_name == " hania "
+        assert payer_name == " hania  (2)"
         indexdef = connection.execute(
             text(
                 "SELECT indexdef FROM pg_indexes "
@@ -306,7 +306,7 @@ def test_name_key_migration_keeps_colliding_people_and_their_expenses(
             .scalars()
             .all()
         )
-        assert kept == ["Hania", " hania "]
+        assert kept == ["Hania", " hania  (2)"]
         assert (
             connection.execute(
                 text(
