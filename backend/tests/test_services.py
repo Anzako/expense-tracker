@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext
 from expense_tracker.errors import Conflict, InvalidData, NotFound
-from expense_tracker.models import Category, Expense, GroupParticipant
+from expense_tracker.models import Category, Expense, Group, GroupParticipant
 from expense_tracker.names import distinct_active_name, participant_name_key
 from expense_tracker.schemas import (
     ExpenseWrite,
@@ -39,6 +39,18 @@ def _group(session: Session, name: str = "Dom") -> object:
 
 
 def _participant(session: Session, group_id: object, name: str = "Ja") -> object:
+    # Creating a group already inserts „Ja”. Reuse that row in older tests.
+    key = participant_name_key(name)
+    if key == "ja":
+        existing = session.scalar(
+            select(GroupParticipant).where(
+                GroupParticipant.group_id == group_id,
+                GroupParticipant.name_key == key,
+                GroupParticipant.retired_at.is_(None),
+            )
+        )
+        if existing is not None:
+            return existing
     return add_participant(
         session, group_id, ParticipantCreate(display_name=name), AccessContext()
     ).participant
@@ -89,12 +101,26 @@ def test_seed_adds_ja_when_a_group_has_no_active_participant(
 ) -> None:
     from datetime import UTC, datetime
 
-    empty = _group(db_session, "Po migracji")
-    staffed = _group(db_session, "Z Gabią")
-    _participant(db_session, staffed.id, "Gabi")
-    retired_group = _group(db_session, "Tylko byli")
-    retired = _participant(db_session, retired_group.id, "Były")
-    retired.retired_at = datetime.now(UTC)
+    # Rows inserted directly, as a migrated household would be: no „Ja” yet.
+    empty = Group(name="Po migracji", kind="home", currency="PLN")
+    staffed = Group(name="Z Gabią", kind="home", currency="PLN")
+    retired_group = Group(name="Tylko byli", kind="home", currency="PLN")
+    db_session.add_all([empty, staffed, retired_group])
+    db_session.flush()
+    db_session.add(
+        GroupParticipant(
+            group_id=staffed.id,
+            display_name="Gabi",
+            name_key=participant_name_key("Gabi"),
+        )
+    )
+    retired = GroupParticipant(
+        group_id=retired_group.id,
+        display_name="Były",
+        name_key=participant_name_key("Były"),
+        retired_at=datetime.now(UTC),
+    )
+    db_session.add(retired)
     db_session.flush()
 
     assert seed_default_group(db_session) is True
@@ -150,11 +176,11 @@ def test_active_participant_names_are_unique_after_normalisation(
         person.display_name
         for person in list_participants(db_session, group.id, AccessContext())
     }
-    assert names == {"Hania", "Hania Maria"}
-    assert [
+    assert names == {"Ja", "Hania", "Hania Maria"}
+    assert {
         person.display_name
         for person in list_participants(db_session, other.id, AccessContext())
-    ] == ["hania"]
+    } == {"Ja", "hania"}
 
 
 def test_expense_round_trip_uses_integer_grosze(db_session: Session) -> None:
@@ -470,9 +496,9 @@ def test_expense_payer_name_reuses_or_restores_one_participant(
         for person in list_participants(db_session, group.id, AccessContext())
     }
     assert names == {"Hania", "Ja", "Bartek"}
-    assert [
-        person.id for person in list_participants(db_session, other.id, AccessContext())
-    ] == [outsider.id]
+    other_people = list_participants(db_session, other.id, AccessContext())
+    assert {person.display_name for person in other_people} == {"Ja", "Hania"}
+    assert outsider.id in {person.id for person in other_people}
 
     retire_participant(db_session, group.id, hania.id, AccessContext())
     restored = create_expense(
@@ -621,9 +647,9 @@ def test_rename_onto_a_retired_name_keeps_that_row_retired(db_session: Session) 
     with pytest.raises(Conflict, match=DUPLICATE_PARTICIPANT):
         _participant(db_session, group.id, "Gabi")
     assert gabi.retired_at is not None
-    assert [
-        person.id for person in list_participants(db_session, group.id, AccessContext())
-    ] == [renamed.id]
+    visible = list_participants(db_session, group.id, AccessContext())
+    assert {person.display_name for person in visible} == {"Ja", "gabi"}
+    assert renamed.id in {person.id for person in visible}
 
 
 def test_update_keeps_a_retired_payer_without_reactivating(db_session: Session) -> None:

@@ -1,6 +1,6 @@
 # Expense Tracker — backend
 
-Backend wspólnych wydatków: FastAPI, SQLAlchemy i PostgreSQL. Działają `/health`, grupy, uczestnicy i proste wydatki w groszach. Kont nie ma — patrz ryzyko w sekcji o telefonie.
+Backend wspólnych wydatków: FastAPI, SQLAlchemy i PostgreSQL. Działają `/health`, kilka grup (dom, osobiste, wyjazd, inne) z opcjonalnym budżetem miesięcznym w groszach, uczestnicy i proste wydatki. Kont nie ma — patrz ryzyko w sekcji o telefonie.
 
 ## Pierwsze uruchomienie na nowym komputerze
 

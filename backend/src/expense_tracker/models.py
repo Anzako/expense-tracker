@@ -31,10 +31,14 @@ class Group(Base):
             name="ck_groups_name_not_blank",
         ),
         CheckConstraint(
-            "kind IN ('home', 'trip', 'other')",
+            "kind IN ('home', 'personal', 'trip', 'other')",
             name="ck_groups_kind",
         ),
         CheckConstraint("currency = 'PLN'", name="ck_groups_currency_pln"),
+        CheckConstraint(
+            "monthly_budget_minor IS NULL OR monthly_budget_minor > 0",
+            name="ck_groups_monthly_budget_positive",
+        ),
         CheckConstraint("version >= 1", name="ck_groups_version_positive"),
     )
 
@@ -50,6 +54,7 @@ class Group(Base):
         nullable=False,
         server_default=text("'home'"),
     )
+    monthly_budget_minor: Mapped[int | None] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(
         String(3),
         nullable=False,

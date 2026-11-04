@@ -87,9 +87,11 @@ Propozycja: losowy token sesji w bezpiecznym ciasteczku; w bazie wyłącznie jeg
 
 ### `groups` — grupa stała lub wyjazdowa
 
-`id`, `name`, `kind` (`home`, `trip`, `other`), `created_by_user_id` FK, `currency` = `PLN`, `created_at`, `updated_at`, opcjonalne `archived_at`, `version`.
+`id`, `name`, `kind` (`home`, `personal`, `trip`, `other`), `created_by_user_id` FK, `currency` = `PLN`, `created_at`, `updated_at`, opcjonalne `archived_at`, opcjonalne `monthly_budget_minor`, `version`.
 
-`kind` opisuje zastosowanie, nie zmienia algorytmu rozliczeń. Pole archiwizacji przewiduje późniejsze zamknięcie grupy; warunki zamykania pozostają otwarte.
+`kind` opisuje zastosowanie, nie zmienia algorytmu rozliczeń. `personal` to grupa wydatków jednej osoby, na przykład poza domem. Pole archiwizacji przewiduje późniejsze zamknięcie grupy; warunki zamykania pozostają otwarte.
+
+`monthly_budget_minor` to opcjonalny budżet miesiąca w groszach (`BIGINT`). `NULL` oznacza brak budżetu. Gdy jest ustawiony, `CHECK (monthly_budget_minor IS NULL OR monthly_budget_minor > 0)` wymaga wartości większej od zera. Górny limit jest taki sam jak dla wydatku i sprawdza go API, nie pełny zakres `BIGINT`. Migracja `c1d8e4a7b903` poszerza `CHECK` rodzaju o `personal` i dodaje tę kolumnę. Istniejące grupy zostają bez budżetu.
 
 ### `group_participants` — osoby uwzględniane finansowo
 

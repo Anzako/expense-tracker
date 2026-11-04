@@ -13,6 +13,7 @@ from expense_tracker.schemas import (
     ExpenseWrite,
     GroupCreate,
     GroupRead,
+    GroupUpdate,
     ParticipantCreate,
     ParticipantRead,
     ParticipantRename,
@@ -28,6 +29,7 @@ from expense_tracker.services import (
     rename_participant,
     retire_participant,
     update_expense,
+    update_group,
 )
 
 router = APIRouter(prefix="/api")
@@ -61,6 +63,18 @@ def post_group(
     access: AccessContext = access_dependency,
 ) -> Group:
     group = create_group(session, payload, access)
+    commit_session(session)
+    return group
+
+
+@router.patch("/groups/{group_id}", response_model=GroupRead)
+def patch_group(
+    group_id: UUID,
+    payload: GroupUpdate,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> Group:
+    group = _call(lambda: update_group(session, group_id, payload, access))
     commit_session(session)
     return group
 

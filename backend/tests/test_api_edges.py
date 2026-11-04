@@ -8,10 +8,8 @@ MAX_MINOR = 99_999_999_999
 
 def _household(client: TestClient, name: str = "Dom") -> tuple[str, str]:
     group = client.post("/api/groups", json={"name": name}).json()
-    payer = client.post(
-        f"/api/groups/{group['id']}/participants",
-        json={"display_name": "Ja"},
-    ).json()
+    people = client.get(f"/api/groups/{group['id']}/participants").json()
+    payer = next(person for person in people if person["display_name"] == "Ja")
     return group["id"], payer["id"]
 
 

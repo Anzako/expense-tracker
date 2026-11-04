@@ -12,13 +12,47 @@ from pydantic import (
 )
 
 MAX_MINOR = 99_999_999_999
+GroupKind = Literal["home", "personal", "trip", "other"]
+BUDGET_OUT_OF_RANGE = (
+    "Budżet miesięczny musi być większy od zera i nie większy niż dopuszczalna kwota."
+)
+
+
+def _optional_budget(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if value <= 0 or value > MAX_MINOR:
+        raise ValueError(BUDGET_OUT_OF_RANGE)
+    return value
 
 
 class GroupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["home", "trip", "other"] = "home"
+    kind: GroupKind = "home"
+    monthly_budget_minor: StrictInt | None = None
+
+    @field_validator("monthly_budget_minor")
+    @classmethod
+    def budget_limit(cls, value: int | None) -> int | None:
+        return _optional_budget(value)
+
+
+class GroupUpdate(BaseModel):
+    """Replace the name, kind and budget. ``version`` is the client's copy."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100)
+    kind: GroupKind
+    monthly_budget_minor: StrictInt | None
+    version: StrictInt = Field(ge=1)
+
+    @field_validator("monthly_budget_minor")
+    @classmethod
+    def budget_limit(cls, value: int | None) -> int | None:
+        return _optional_budget(value)
 
 
 class GroupRead(BaseModel):
@@ -28,6 +62,8 @@ class GroupRead(BaseModel):
     name: str
     kind: str
     currency: str
+    monthly_budget_minor: int | None
+    version: int
     created_at: datetime
     updated_at: datetime
 

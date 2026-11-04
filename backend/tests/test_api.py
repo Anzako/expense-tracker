@@ -29,10 +29,11 @@ def test_expense_is_stored_updated_and_deleted(client: TestClient) -> None:
     group = client.post("/api/groups", json={"name": "  Dom  "}).json()
     assert group["name"] == "Dom"
     assert group["currency"] == "PLN"
-    payer = client.post(
-        f"/api/groups/{group['id']}/participants",
-        json={"display_name": "Ja"},
-    ).json()
+    payer = next(
+        person
+        for person in client.get(f"/api/groups/{group['id']}/participants").json()
+        if person["display_name"] == "Ja"
+    )
     other = client.post(
         f"/api/groups/{group['id']}/participants",
         json={"display_name": "Gabi"},
@@ -79,10 +80,11 @@ def test_expense_is_stored_updated_and_deleted(client: TestClient) -> None:
 
 def test_month_filter(client: TestClient) -> None:
     group = client.post("/api/groups", json={"name": "Dom", "kind": "home"}).json()
-    payer = client.post(
-        f"/api/groups/{group['id']}/participants",
-        json={"display_name": "Ja"},
-    ).json()
+    payer = next(
+        person
+        for person in client.get(f"/api/groups/{group['id']}/participants").json()
+        if person["display_name"] == "Ja"
+    )
     today = date.today()
     earlier = today.replace(day=1) - timedelta(days=1)
     for title, day in (("Teraz", today), ("Wtedy", earlier)):
@@ -178,7 +180,7 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
     assert reused.json()["payer_participant_id"] == hania["id"]
     assert reused.json()["payer_display_name"] == "Hania"
     people = client.get(f"/api/groups/{group['id']}/participants").json()
-    assert [person["display_name"] for person in people] == ["Hania", "Gabi"]
+    assert [person["display_name"] for person in people] == ["Ja", "Hania", "Gabi"]
 
     renamed_conflict = client.patch(
         f"/api/groups/{group['id']}/participants/{hania['id']}",
@@ -212,7 +214,7 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
     assert retired.status_code == 200
     assert retired.json()["retired_at"] is not None
     visible = client.get(f"/api/groups/{group['id']}/participants").json()
-    assert [person["display_name"] for person in visible] == ["Gabi"]
+    assert [person["display_name"] for person in visible] == ["Ja", "Gabi"]
     still_named = client.get(f"/api/groups/{group['id']}/expenses").json()
     assert still_named[0]["payer_display_name"] == "Hania Maria"
     assert still_named[0]["payer_participant_id"] == hania["id"]
@@ -226,6 +228,12 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
     assert restored.json()["retired_at"] is None
 
     client.post(f"/api/groups/{group['id']}/participants/{gabi['id']}/retire")
+    ja = next(
+        person
+        for person in client.get(f"/api/groups/{group['id']}/participants").json()
+        if person["display_name"] == "Ja"
+    )
+    client.post(f"/api/groups/{group['id']}/participants/{ja['id']}/retire")
     last = client.post(f"/api/groups/{group['id']}/participants/{hania['id']}/retire")
     assert last.status_code == 422
     assert last.json()["detail"] == (
