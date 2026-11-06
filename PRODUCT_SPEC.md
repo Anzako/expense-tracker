@@ -8,7 +8,7 @@ Aplikacja służy do dzielenia wydatków ze znajomymi podczas wyjazdów oraz w s
 
 Priorytetem jest baza danych i lokalny odczyt paragonów, aby użytkownik mógł fotografować paragony telefonem, poprawiać odczyt, przypisywać produkty do osób i korzystać z zapisanych rozliczeń. Nie ograniczamy pierwszej wersji do pojedynczego konta: każdy rzeczywisty użytkownik ma własne konto i może korzystać z grupy ze swojego telefonu. Nadal można dodawać uczestników bez konta.
 
-Dotychczasowy frontend jest demonstracją z danymi w pamięci przeglądarki. Nie traktujemy go jako implementacji opisanej tutaj logiki. Istniejąca tabela `households` jest punktem wyjścia; docelowy model grup musi obejmować także wyjazdy i więcej niż dwie osoby.
+**Uwaga o aktualności (2026-11-06):** powyższy dokument określa wymagania produktu, a nie stan implementacji. Historyczny frontend demonstracyjny został zastąpiony interfejsem React korzystającym z API i PostgreSQL. Repozytorium zawiera już grupy, konta, sesje, członkostwo, wydatki, budżet grupy i równy podział wydatku. Tabela `households` została objęta migracjami do modelu `groups`. Faktyczny stan opisuje `PROJECT_STATUS.md`; implementację należy potwierdzać kodem i migracjami.
 
 ## 2. Środowisko i dostęp z telefonu
 
