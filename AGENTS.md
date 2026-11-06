@@ -26,7 +26,13 @@
 - Treat this file as the canonical engineering policy for all AI agents; do not assume automatic discovery. Read it explicitly when accessible.
 - Read `PROJECT_STATUS.md`, `PRODUCT_SPEC.md` and relevant `DATABASE_DESIGN.md` sections before planning work. Existing code and migrations are the authority for implemented behavior; product spec describes desired behavior.
 - Do not suggest GitHub Copilot by default. Keep tool-specific instructions secondary to this shared file.
-- Optional task procedures may live in `.agents/skills/<name>/SKILL.md`; use them only when they actually exist, and never assume ChatGPT or Grok auto-loads them.
+- Task procedures are in `.agents/skills/project-context/SKILL.md`, `.agents/skills/safe-start/SKILL.md` and `.agents/skills/change-and-commit/SKILL.md`. Read the relevant file explicitly; ChatGPT and Grok may not discover skills automatically.
+
+## Agent workflow routing
+- At the start of a task, read `.agents/skills/project-context/SKILL.md`.
+- For requests to start the app, follow `.agents/skills/safe-start/SKILL.md`.
+- For changes, PRs and commits, follow `.agents/skills/change-and-commit/SKILL.md`.
+- `AGENTS.md` is authoritative when skill instructions conflict.
 
 ## Local startup and data preservation
 - When asked to start the application, ALWAYS use the existing, current local working copy, never a newly cloned copy, temporary checkout or PR-specific directory.
