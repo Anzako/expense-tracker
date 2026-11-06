@@ -184,7 +184,7 @@ def test_upgrade_keeps_household_identity_and_bootstrap_adds_ja(
         )
         assert (
             connection.execute(text("SELECT count(*) FROM categories")).scalar_one()
-            == 5
+            == 6
         )
 
 

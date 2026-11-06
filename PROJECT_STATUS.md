@@ -1,13 +1,13 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-06. Źródło: przegląd plików zdalnej gałęzi `main` na GitHubie (commit `c6d03496771ffc0388ade9fa7420d9b9e3105542`). **Nie zweryfikowano lokalnego dysku, działających usług, faktycznej zawartości bazy ani wyników testów.**
+Aktualizacja dokumentacji: 2026-11-06. Stan implementacji na gałęzi `codex/receipt-ocr`. Weryfikacja poniżej obejmuje testy lokalne i izolowaną bazę CI. Migracja kategoryzacji nadal wymaga wdrożenia na używanej bazie.
 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
 - PostgreSQL 18 przez `compose.yaml` (tylko usługa `db`); konfiguracja z lokalnego `.env`; SQLAlchemy i Alembic.
 - Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku oraz konta/członkostwa. Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie wymaga osobnego sprawdzenia.
 - Frontend React/TypeScript/Vite: ekrany sesji, grup, wydatków, budżetu i równego podziału; API w `frontend/src/api.ts`.
-- Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`. **Nie uruchamiano ich podczas tego przeglądu.**
+- Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`.
 - Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
 - Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy.
 - „Dodaj z paragonu” odczytuje polski tekst w przeglądarce i proponuje sumę, datę i kategorie produktów. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
@@ -31,7 +31,7 @@ Aktualizacja dokumentacji: 2026-11-06. Źródło: przegląd plików zdalnej gał
 3. Sprawdzić słownik i parser na rzeczywistych paragonach z różnych sklepów.
 
 ## Historia
-- 2026-11-06: dodano kategorie pozycji paragonu, ustawienie grupy i raportowanie według pozycji. Lokalnie przeszły 44 testy backendu bez PostgreSQL, 22 testy frontendu, Ruff, ESLint, Prettier i build. Sprawdzono syntetyczny obraz paragonu w Tesseract oraz SQL migracji offline. Testy integracyjne PostgreSQL pozostają do CI.
+- 2026-11-06: dodano kategorie pozycji paragonu, ustawienie grupy i raportowanie według pozycji. Lokalnie przeszły 44 testy backendu bez PostgreSQL, 22 testy frontendu, Ruff, ESLint, Prettier i build. Sprawdzono syntetyczny obraz paragonu w Tesseract oraz SQL migracji offline. Pierwszy przebieg CI potwierdził testy zapisu i autoryzacji, a starsza asercja liczby kategorii wymagała aktualizacji.
 - 2026-11-06: dodano osobny formularz paragonu, lokalny OCR i migrację zapisu zdjęć. Przeszły 43 testy backendu bez PostgreSQL i 20 testów frontendu. W przeglądarce potwierdzono odczyt syntetycznego paragonu. Weryfikacja zapisu i pobierania na PostgreSQL pozostaje do CI.
 - 2026-11-06: dodano odczyt sald i propozycji przelewów dla zatwierdzonych wydatków. Lokalnie przeszło 38 testów backendu bez PostgreSQL i 18 testów frontendu. Testy integracyjne PostgreSQL czekają na CI.
 - 2026-11-04: poprzedni status dokumentował etap przed wdrożeniem kont.
