@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from expense_tracker.access import (
     AccessContext,
@@ -21,6 +21,7 @@ from expense_tracker.models import (
     Group,
     GroupMembership,
     GroupParticipant,
+    ReceiptItem,
     User,
 )
 from expense_tracker.names import (
@@ -40,6 +41,7 @@ from expense_tracker.schemas import (
     GroupUpdate,
     ParticipantCreate,
     ParticipantRename,
+    ReceiptItemData,
 )
 
 DUPLICATE_PARTICIPANT = "W tej grupie jest już osoba o takiej nazwie."
@@ -163,6 +165,8 @@ def update_group(
     group.name = data.name
     group.kind = data.kind
     group.monthly_budget_minor = _budget_minor(data.monthly_budget_minor)
+    if data.receipt_item_categories_enabled is not None:
+        group.receipt_item_categories_enabled = data.receipt_item_categories_enabled
     group.version += 1
     group.updated_at = datetime.now(UTC)
     session.flush()
@@ -352,6 +356,13 @@ def update_expense(
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
     payer = _resolve_payer(session, group_id, data, expense=expense)
+    if data.items is None:
+        if expense.receipt_items:
+            validate_receipt_total(expense.receipt_items, data.total_minor)
+    elif expense.has_receipt:
+        replace_receipt_items(session, expense.id, data.items, data.total_minor)
+    elif data.items:
+        raise InvalidData("Pozycje wymagają zdjęcia paragonu.")
     expense.title = data.title
     expense.total_minor = data.total_minor
     expense.purchase_date = data.purchase_date
@@ -617,6 +628,50 @@ def _payer(session: Session, group_id: UUID, participant_id: UUID) -> GroupParti
     return participant
 
 
+def validate_receipt_total(
+    items: list[ReceiptItem] | list[ReceiptItemData], total_minor: int
+) -> None:
+    difference = total_minor - sum(item.amount_minor for item in items)
+    if difference:
+        raise InvalidData(
+            f"Różnica między kwotą paragonu a sumą pozycji: {difference:+d} gr."
+        )
+
+
+def replace_receipt_items(
+    session: Session, expense_id: UUID, items: list[ReceiptItemData], total_minor: int
+) -> None:
+    if items:
+        validate_receipt_total(items, total_minor)
+    names = {item.category for item in items}
+    categories = (
+        {
+            category.name: category.id
+            for category in session.scalars(
+                select(Category).where(
+                    Category.name.in_(names), Category.is_active.is_(True)
+                )
+            )
+        }
+        if names
+        else {}
+    )
+    if categories.keys() != names:
+        raise InvalidData("Nieznana kategoria pozycji paragonu.")
+    session.execute(delete(ReceiptItem).where(ReceiptItem.expense_id == expense_id))
+    session.add_all(
+        ReceiptItem(
+            expense_id=expense_id,
+            position=position,
+            name=item.name,
+            amount_minor=item.amount_minor,
+            category_id=categories[item.category],
+        )
+        for position, item in enumerate(items)
+    )
+    session.flush()
+
+
 def _category(session: Session, name: str) -> Category:
     category = session.scalar(
         select(Category).where(Category.name == name, Category.is_active.is_(True))
@@ -650,6 +705,7 @@ def _month_bounds(month: str) -> tuple[date, date]:
 
 EXPENSE_READ_OPTIONS = (
     joinedload(Expense.category),
+    selectinload(Expense.receipt_items).joinedload(ReceiptItem.category),
     joinedload(Expense.payer),
     joinedload(Expense.participants).joinedload(ExpenseParticipant.share),
 )
@@ -674,6 +730,14 @@ def _expense_in_group(
 def _expense_read(expense: Expense, membership: GroupMembership) -> ExpenseRead:
     return ExpenseRead(
         has_receipt=expense.has_receipt,
+        items=[
+            ReceiptItemData(
+                name=item.name,
+                amount_minor=item.amount_minor,
+                category=item.category.name,
+            )
+            for item in expense.receipt_items
+        ],
         split_mode=expense.split_mode,
         status=expense.status,
         voided_at=expense.voided_at,

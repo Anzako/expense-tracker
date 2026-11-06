@@ -6,6 +6,7 @@ export type Group = {
   kind: string;
   currency: string;
   monthly_budget_minor: number | null;
+  receipt_item_categories_enabled: boolean;
   version: number;
   created_at: string;
   updated_at: string;
@@ -18,6 +19,7 @@ export type GroupInput = {
 };
 
 export type GroupUpdateInput = GroupInput & {
+  receipt_item_categories_enabled?: boolean;
   version: number;
 };
 
@@ -36,7 +38,14 @@ export type ExpenseParticipant = {
   name_snapshot: string | null;
 };
 
+export type ReceiptItem = {
+  name: string;
+  category: string;
+  amount_minor: number;
+};
+
 export type ExpenseRecord = {
+  items: ReceiptItem[];
   has_receipt: boolean;
   can_edit: boolean;
   paid_by_me: boolean;
@@ -224,7 +233,7 @@ export function createExpense(
 export function updateExpense(
   groupId: string,
   expenseId: string,
-  payload: ExpenseInput & { version: number },
+  payload: ExpenseInput & { version: number; items?: ReceiptItem[] },
 ): Promise<ExpenseRecord> {
   return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
     method: "PUT",
@@ -236,6 +245,7 @@ export async function createExpenseWithReceipt(
   groupId: string,
   expense: ExpenseInput,
   file: File,
+  items: ReceiptItem[],
 ): Promise<ExpenseRecord> {
   const image = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -249,7 +259,7 @@ export async function createExpenseWithReceipt(
   });
   return request("/api/groups/" + groupId + "/expenses/with-receipt", {
     method: "POST",
-    body: JSON.stringify({ expense, image_base64: image }),
+    body: JSON.stringify({ expense, image_base64: image, items }),
   });
 }
 

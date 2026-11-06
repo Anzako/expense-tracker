@@ -66,7 +66,7 @@ Przykład: autor płaci 100 zł za zakupy, w tym produkt za 30 zł wyłącznie d
 
 ## 6. Dodawanie i odczytywanie paragonu
 
-Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie. Jednoznacznie rozpoznaną sumę i datę można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Kwota nadal dzieli się na poziomie całego wydatku.
+Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie. Rozpoznaną sumę, datę i pozycje można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Kwota nadal dzieli się na poziomie całego wydatku.
 
 Docelowy przebieg:
 
@@ -107,11 +107,12 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 
 ## 8. Kategorie produktów
 
-- Kategorię ma produkt, a nie wyłącznie cały paragon.
+- Kategoryzacja produktów jest domyślnie włączona w każdej grupie. Właściciel może ją wyłączyć dla nowych paragonów.
 - Aplikacja proponuje kategorię automatycznie, z możliwością jej późniejszej ręcznej zmiany.
 - Na jednym paragonie mogą być produkty z różnych kategorii, np. żywność, chemia domowa i alkohol.
 - Rozwiązanie działa lokalnie; początkowym podejściem jest poprawialny słownik i reguły rozpoznawania produktów. Nie oznacza to gwarancji rozpoznania każdej nazwy.
-- Lista kategorii, zachowanie dla nierozpoznanej kategorii i zapamiętywanie poprawek użytkownika wymagają doprecyzowania.
+- Lokalny słownik proponuje m.in. „Zakupy spożywcze” i „Higiena i kosmetyki”. Gdy słownik nie rozpozna produktu, użytkownik wybiera kategorię ręcznie. Słownik nie zapamiętuje poprawek.
+- Użytkownik potwierdza edytowalne pozycje. Formularz pokazuje różnicę w groszach i pozwala zapisać cały paragon w jednej kategorii. Raport grupuje kwoty według kategorii pozycji, a lista nadal pokazuje jeden wydatek. Równy podział i salda korzystają z pełnej kwoty wydatku.
 
 ## 9. Rabaty i zgodność sum
 
@@ -193,7 +194,7 @@ Pozostałe kwestie:
 3. Podział częściowo przypisanej ilości sztuk i ewentualne mieszanie metod w jednej pozycji.
 4. Domyślna metoda i dokładne reguły rabatu na cały paragon.
 5. Obsługa niespójnej sumy, opłat dodatkowych, kaucji, zwrotów i nadpłat.
-6. Lista kategorii oraz zachowanie dla produktów nierozpoznanych.
+6. Rozszerzenia słownika kategorii na podstawie rzeczywistych odczytów.
 7. Dokładny algorytm reszt groszowych i propozycji przelewów.
 8. Zachowanie przy opuszczeniu grupy z nierozliczonym saldem i zamykaniu wyjazdu.
 9. Dostępność szkiców dla innych członków, przechowywanie/retencja zdjęć i historia zmian.

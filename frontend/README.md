@@ -50,7 +50,7 @@ Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i prop
 
 ## Dodawanie z paragonu
 
-Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj paragon”. Przejrzyj tekst, wstaw rozpoznaną sumę lub datę i sprawdź je przed zapisem. Przy niejednoznacznym odczycie wypełnij brakujące pola ręcznie. Silnik OCR i polski model są dostarczane z frontendem. Zdjęcie trafia na serwer dopiero przy zapisie wydatku. Członkowie grupy otwierają je przyciskiem „Paragon” na liście wydatków.
+Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj paragon”. Przejrzyj tekst i wstaw rozpoznaną sumę, datę i pozycje. Możesz poprawić pozycje, dopisać brakujące i wybrać kategorie dla nieznanych produktów. Dopasuj sumę pozycji albo wybierz jedną kategorię dla całego paragonu. Właściciel może wyłączyć kategoryzację dla nowych paragonów w ustawieniach grupy. Silnik OCR i polski model są dostarczane z frontendem. Zdjęcie trafia na serwer dopiero przy zapisie wydatku. Członkowie grupy otwierają je przyciskiem „Paragon” na liście wydatków.
 
 ## Równy podział wydatku
 

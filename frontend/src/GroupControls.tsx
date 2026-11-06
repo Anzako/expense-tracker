@@ -19,6 +19,7 @@ export type GroupDraft = {
   name: string;
   kind: GroupKind;
   monthly_budget_minor: number | null;
+  receipt_item_categories_enabled?: boolean;
 };
 
 function GroupIcon({ name }: { name: string }) {
@@ -270,6 +271,7 @@ function GroupFields({
   initialName,
   initialKind,
   initialBudget,
+  initialReceiptCategories,
   submitLabel,
   onSubmit,
   onCancel,
@@ -278,6 +280,7 @@ function GroupFields({
   initialName: string;
   initialKind: GroupKind;
   initialBudget: number | null;
+  initialReceiptCategories?: boolean;
   submitLabel: string;
   onSubmit: (draft: GroupDraft) => Promise<void>;
   onCancel?: () => void;
@@ -298,7 +301,15 @@ function GroupFields({
       const kind = String(data.get("kind") ?? "");
       if (!isGroupKind(kind)) throw new Error("Wybierz rodzaj grupy.");
       const budget = parseOptionalBudget(String(data.get("budget") ?? ""));
-      await onSubmit({ name, kind, monthly_budget_minor: budget });
+      await onSubmit({
+        name,
+        kind,
+        monthly_budget_minor: budget,
+        receipt_item_categories_enabled:
+          initialReceiptCategories === undefined
+            ? undefined
+            : data.has("receiptCategories"),
+      });
       setError("");
     } catch (err) {
       setError(
@@ -346,6 +357,18 @@ function GroupFields({
           autoComplete="off"
         />
       </label>
+      {initialReceiptCategories !== undefined && (
+        <label>
+          <span>
+            <input
+              type="checkbox"
+              name="receiptCategories"
+              defaultChecked={initialReceiptCategories}
+            />
+            Kategorie produktów na nowych paragonach
+          </span>
+        </label>
+      )}
       <p id={`${idPrefix}-budget-hint`} className="payer-hint">
         Kwota w złotych, na przykład 800 lub 800,50. Puste pole kasuje budżet.
       </p>
@@ -395,6 +418,7 @@ export function GroupSettings({
           initialName={group.name}
           initialKind={kind}
           initialBudget={group.monthly_budget_minor}
+          initialReceiptCategories={group.receipt_item_categories_enabled}
           submitLabel="Zapisz grupę"
           onSubmit={onSave}
         />

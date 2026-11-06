@@ -236,4 +236,4 @@ Po wykonaniu kopii używanej bazy uruchom `uv run alembic upgrade head` z katalo
 
 Po aktualizacji zależności wykonaj kopię skonfigurowanej bazy i zastosuj migrację `7f3e0b92a6c4` poleceniem `uv run alembic upgrade head` z katalogu backend. Zdjęcia wchodzą w skład kopii PostgreSQL. Migracja odmawia cofnięcia, jeśli tabela zawiera paragony.
 
-`POST /api/groups/{group_id}/expenses/with-receipt` przyjmuje wydatek i obraz w Base64. `GET /api/groups/{group_id}/expenses/{expense_id}/receipt` udostępnia obraz aktywnym członkom właściwej grupy. Sam OCR odbywa się w przeglądarce.
+`POST /api/groups/{group_id}/expenses/with-receipt` przyjmuje wydatek, obraz w Base64 i opcjonalną listę `items` z zatwierdzonymi nazwami, groszami i kategoriami. Wydatek, obraz i pozycje zapisują się atomowo. `PUT` wydatku przyjmuje pozycje razem z aktualną wersją, a jawne `items: []` wybiera jedną kategorię całego paragonu. Właściciel zmienia domyślną kategoryzację nowych paragonów polem `receipt_item_categories_enabled` w ustawieniach grupy. `GET /api/groups/{group_id}/expenses/{expense_id}/receipt` udostępnia obraz aktywnym członkom właściwej grupy. Sam OCR odbywa się w przeglądarce.

@@ -894,6 +894,14 @@ form select {
   width: 100%;
   color: #33472c;
 }
+form input[name="receiptCategories"] {
+  width: auto;
+  margin: 0 0.5rem 0 0;
+}
+.receipt-item + .receipt-item {
+  margin-top: 1rem;
+  border-top: 1px solid #dce3d5;
+}
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

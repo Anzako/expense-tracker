@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { formatMoney } from "./money";
-import { receiptSuggestions } from "./receiptText";
+import { receiptItems, receiptSuggestions } from "./receiptText";
 
-type Suggestions = ReturnType<typeof receiptSuggestions>;
+type Suggestions = ReturnType<typeof receiptSuggestions> & {
+  items: ReturnType<typeof receiptItems>;
+};
 
 export function ReceiptViewer({
   groupId,
@@ -43,11 +45,13 @@ export function ReceiptInput({
   disabled,
   onFile,
   onApply,
+  suggestItems,
 }: {
   file: File | null;
   disabled: boolean;
   onFile: (file: File | null) => void;
   onApply: (suggestions: Suggestions) => void;
+  suggestItems: boolean;
 }) {
   const [preview, setPreview] = useState("");
   const [text, setText] = useState("");
@@ -95,7 +99,10 @@ export function ReceiptInput({
     }
   }
 
-  const proposal = receiptSuggestions(text);
+  const proposal = {
+    ...receiptSuggestions(text),
+    items: suggestItems ? receiptItems(text) : [],
+  };
   return (
     <fieldset className="expense-split receipt-input" disabled={disabled}>
       <legend>Zdjęcie lub zrzut paragonu</legend>
@@ -173,7 +180,9 @@ export function ReceiptInput({
               : formatMoney(proposal.totalMinor)}
             . Data: {proposal.date ?? "do wpisania"}.
           </p>
-          {(proposal.totalMinor !== undefined || proposal.date) && (
+          {(proposal.totalMinor !== undefined ||
+            proposal.date ||
+            proposal.items.length > 0) && (
             <button
               type="button"
               className="secondary"

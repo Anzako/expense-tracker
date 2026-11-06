@@ -135,9 +135,9 @@ Sposób wyszukiwania kont wymaga uzgodnienia. Zaproszenie wskazuje stabilne `use
 
 ## 6. Wydatek i jego uczestnicy
 
-### `expenses` — wydatek; paragon jest tylko opcjonalnym załącznikiem
+### `expenses` — wydatek z opcjonalnym paragonem
 
-Decyzja właściciela z 2026-11-03: kategoria należy do wydatku, nie do pozycji paragonu. Paragon jest opcjonalnym załącznikiem: wydatek ma zero albo jeden paragon, a paragon zawsze należy do wydatku. Tabeli `receipts` nie ma w obecnym schemacie. Da się ją dodać później bez przebudowy `expenses`: wiersz wydatku ma `id`, `UNIQUE (group_id, id)` i `category_id`. Przyszły `receipts.expense_id` będzie `NOT NULL` i unikalny, z kluczem obcym do `expenses`.
+Każdy wydatek ma kategorię używaną w raportach bez pozycji. Jeśli paragon ma zatwierdzone pozycje, raport przypisuje ich kwoty poszczególnym kategoriom. Wydatek ma zero albo jeden paragon.
 
 | Pole | Znaczenie |
 | --- | --- |
@@ -221,27 +221,17 @@ Wynik zawiera odczytane teksty, pozycje, wartości i opcjonalne pewności rozpoz
 
 ### `receipt_items` — poprawione pozycje paragonu
 
-Pozycje należą do paragonu, a przez niego do dokładnie jednego wydatku. Wydatek bez paragonu nie ma pozycji. Rodzicem jest `receipt_id`, nie sam wydatek.
+Migracja `15ab3ed915d0` dodaje `groups.receipt_item_categories_enabled` z domyślnym `true` także dla istniejących grup, kategorię „Higiena i kosmetyki” oraz tabelę pozycji. Ustawienie właściciela dotyczy tworzenia nowych paragonów. Istniejące pozycje nadal liczą się w raportach i można je poprawić.
 
 | Pole | Znaczenie |
 | --- | --- |
-| `id`, `receipt_id` | Identyfikator i rodzic; `UNIQUE (receipt_id, id)`. |
-| `position` | Kolejność na paragonie; `UNIQUE (receipt_id, position)`. |
-| `name` | Poprawiona nazwa produktu. |
-| `quantity`, `unit` | Dokładna ilość i jednostka (`piece`, `kg`, `g`, `l`, `ml`, `other`). Brak jednostki w OCR nie jest automatycznie sztuką. |
-| `unit_price_minor` | Opcjonalna cena jednostkowa w groszach. Nie jest podstawą podziału, jeżeli odczytano poprawną kwotę pozycji. |
-| `subtotal_minor` | Opcjonalna kwota przed rabatem pozycji. |
-| `line_discount_minor` | Opcjonalna kwota rabatu na pozycję. |
-| `total_minor` | Kwota pozycji po jej rabatach, przed rabatem ogólnym; to podstawowa kwota do podziału. |
-| `suggested_category_id`, `category_id` | Otwarte. Kategoria wydatku jest już na `expenses.category_id`. [PRODUCT_SPEC.md](PRODUCT_SPEC.md) mówi też o kategorii produktu. Nie zapisujemy drugiej kategorii pozycji, dopóki to nie zostanie rozstrzygnięte. |
-| `category_source` | Otwarte razem z kategorią pozycji: `rule` albo `manual`. |
-| `split_method` | `default_equal`, `selected_equal`, `quantity`. |
+| `expense_id` | FK do `receipts.expense_id`. Część klucza głównego. |
+| `position` | Kolejność od zera. Część klucza głównego. |
+| `name` | Zatwierdzona, niepusta nazwa produktu. |
+| `amount_minor` | Końcowa, nieujemna kwota pozycji w groszach. |
+| `category_id` | FK do `categories.id`. |
 
-Jeżeli znane są wszystkie trzy kwoty pozycji, sprawdzamy `subtotal_minor - line_discount_minor = total_minor`. Jeśli paragon podaje tylko cenę po rabacie, nie zgadujemy kwoty przed rabatem i nie odejmujemy tego rabatu ponownie. Cena jednostkowa razy ilość może wymagać zaokrąglenia z `Decimal` według jawnej reguły paragonu; różnica wymaga sprawdzenia, nie cichej korekty.
-
-Szkic dopuszcza niepełne pola. Zatwierdzona pozycja wymaga co najmniej nazwy, nieujemnej kwoty i poprawnego trybu podziału. `quantity` jest wymagana dla trybu ilościowego. Rozróżniamy potwierdzone zero od brakującej kwoty. Szczegółowe jednostki pozostają do ustalenia.
-
-Otwarte: ręczny wydatek rozpisany na produkty bez zdjęcia. Specyfikacja pozwala dzielić koszt bez fotografii. Nie jest ustalone, czy takie pozycje wiszą wtedy bezpośrednio na wydatku, czy powstaje wiersz `receipts` bez pliku. Do tej decyzji pozycje są opisane tylko jako dzieci paragonu.
+Przy zapisie i edycji suma pozycji musi odpowiadać kwocie wydatku. Pusta lista oznacza cały paragon w kategorii wydatku. Zatwierdzony wydatek, obraz i pozycje zapisują się w jednej transakcji. Pozycje pozostają w bazie po anulowaniu, a raporty pomijają anulowany wydatek. Ilości, rabaty i udziały osób w pozycjach pozostają projektem dalszego etapu.
 
 ### `item_shares` — kto ponosi koszt produktu
 

@@ -20,6 +20,7 @@ import type {
   ExpenseParticipant,
   Group,
   Participant,
+  ReceiptItem,
 } from "./api";
 import {
   GroupSettings,
@@ -30,6 +31,13 @@ import {
 import type { GroupDraft } from "./GroupControls";
 import BalancesPanel from "./BalancesPanel";
 import { ReceiptInput, ReceiptViewer } from "./ReceiptInput";
+import {
+  ReceiptItems,
+  confirmedItems,
+  receiptDifference,
+} from "./ReceiptItems";
+import type { ItemDraft } from "./ReceiptItems";
+import { expenseCategoryAmounts } from "./expenseCategories";
 import {
   SELECTED_GROUP_STORAGE_KEY,
   budgetRemainingMinor,
@@ -51,12 +59,14 @@ import {
 const categories = [
   { name: "Zakupy spożywcze", color: "#236c56", icon: "bag" },
   { name: "Dom i rachunki", color: "#a5ba9d", icon: "home" },
+  { name: "Higiena i kosmetyki", color: "#c48c9f", icon: "bag" },
   { name: "Transport", color: "#dfa66c", icon: "car" },
   { name: "Przyjemności", color: "#b7aed1", icon: "cup" },
   { name: "Pozostałe", color: "#9baeb6", icon: "dots" },
 ] as const;
 type Expense = {
   hasReceipt: boolean;
+  items: ReceiptItem[];
   id: string;
   title: string;
   amount: number;
@@ -211,6 +221,8 @@ function ExpenseForm({
   participants,
   initial,
   receiptMode,
+  receiptCategories,
+  groupId,
   onClose,
   onSave,
   unavailableMessage,
@@ -218,8 +230,14 @@ function ExpenseForm({
   participants: Participant[];
   initial: Expense | null;
   receiptMode: boolean;
+  receiptCategories: boolean;
+  groupId?: string;
   onClose: () => void;
-  onSave: (expense: ExpenseInput, receipt?: File) => Promise<void>;
+  onSave: (
+    expense: ExpenseInput,
+    receipt?: File,
+    items?: ReceiptItem[],
+  ) => Promise<void>;
   unavailableMessage: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -230,6 +248,18 @@ function ExpenseForm({
   const [highlight, setHighlight] = useState(0);
   const localDate = formatLocalDate(new Date());
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const canCategorize =
+    initial?.hasReceipt || (receiptMode && receiptCategories);
+  const [useItems, setUseItems] = useState(
+    initial ? initial.items.length > 0 : Boolean(canCategorize),
+  );
+  const [items, setItems] = useState<ItemDraft[]>(
+    () =>
+      initial?.items.map((item) => ({
+        ...item,
+        amount: minorToInput(item.amount_minor, true),
+      })) ?? [],
+  );
   const [dateInput, setDateInput] = useState(
     initial?.date ?? (receiptMode ? "" : localDate),
   );
@@ -389,6 +419,12 @@ function ExpenseForm({
       const payer = choosePayer(participants, payerQuery, payerId, pinnedLabel);
       if (receiptMode && !receiptFile)
         throw new Error("Wybierz zdjęcie paragonu.");
+      const confirmed = useItems ? confirmedItems(items) : [];
+      const difference = useItems ? receiptDifference(items, amountInput) : 0;
+      if (difference)
+        throw new Error(
+          `Różnica wynosi ${difference} gr. Popraw pozycje lub wybierz jedną kategorię.`,
+        );
       await onSave(
         {
           title,
@@ -400,6 +436,7 @@ function ExpenseForm({
           participant_ids: selected,
         },
         receiptFile ?? undefined,
+        receiptMode || initial?.hasReceipt ? confirmed : undefined,
       );
       onClose();
     } catch (err) {
@@ -449,8 +486,19 @@ function ExpenseForm({
           <ReceiptInput
             file={receiptFile}
             disabled={saving}
-            onFile={setReceiptFile}
-            onApply={({ totalMinor, date }) => {
+            onFile={(file) => {
+              setReceiptFile(file);
+              setItems([]);
+            }}
+            suggestItems={receiptCategories}
+            onApply={({ totalMinor, date, items: suggested }) => {
+              if (suggested.length && !items.length)
+                setItems(
+                  suggested.map((item) => ({
+                    ...item,
+                    amount: minorToInput(item.amount_minor, true),
+                  })),
+                );
               if (totalMinor !== undefined)
                 setAmountInput(minorToInput(totalMinor));
               if (date && date <= localDate) setDateInput(date);
@@ -496,8 +544,41 @@ function ExpenseForm({
             />
           </label>
         </div>
+        {initial?.hasReceipt && groupId && (
+          <details>
+            <summary>Podgląd paragonu</summary>
+            <img
+              loading="lazy"
+              className="receipt-image"
+              alt="Zapisany paragon"
+              src={`/api/groups/${groupId}/expenses/${initial.id}/receipt`}
+            />
+          </details>
+        )}
+        {canCategorize && (
+          <label>
+            Jak przypisać kategorie?
+            <select
+              value={useItems ? "items" : "whole"}
+              onChange={(event) => setUseItems(event.target.value === "items")}
+            >
+              <option value="items">Osobno dla produktów</option>
+              <option value="whole">Jedna kategoria dla całego paragonu</option>
+            </select>
+          </label>
+        )}
+        {useItems && (
+          <ReceiptItems
+            rows={items}
+            setRows={setItems}
+            total={amountInput}
+            categories={categories.map((item) => item.name)}
+          />
+        )}
         <label>
-          Kategoria
+          {useItems
+            ? "Kategoria całego wydatku (używana bez pozycji)"
+            : "Kategoria"}
           <select name="category" defaultValue={initial?.category}>
             {categories.map((item) => (
               <option key={item.name}>{item.name}</option>
@@ -904,6 +985,7 @@ export default function App() {
             payer: row.payer_display_name,
             payerId: row.payer_participant_id,
             hasReceipt: row.has_receipt,
+            items: row.items,
             version: row.version,
             canEdit: row.can_edit,
             paidByMe: row.paid_by_me,
@@ -982,16 +1064,22 @@ export default function App() {
       throw err;
     }
   }
-  async function saveExpense(payload: ExpenseInput, receipt?: File) {
+  async function saveExpense(
+    payload: ExpenseInput,
+    receipt?: File,
+    items?: ReceiptItem[],
+  ) {
     if (!group) throw new Error("Brak grupy.");
     if (editing) {
       await updateExpense(group.id, editing.id, {
         ...payload,
         version: editing.version,
+        items,
       });
       setNotice(`Zapisano „${payload.title}”.`);
     } else {
-      if (receipt) await createExpenseWithReceipt(group.id, payload, receipt);
+      if (receipt)
+        await createExpenseWithReceipt(group.id, payload, receipt, items ?? []);
       else await createExpense(group.id, payload);
       setNotice(`Dodano „${payload.title}”.`);
     }
@@ -1072,13 +1160,17 @@ export default function App() {
   const categoryTotals = categories.map((c) => ({
     ...c,
     total: monthly
-      .filter((e) => e.category === c.name)
-      .reduce((sum, e) => sum + e.amount, 0),
+      .flatMap(expenseCategoryAmounts)
+      .filter((part) => part.category === c.name)
+      .reduce((sum, part) => sum + part.amount_minor, 0),
   }));
   const visible = monthly
     .filter(
       (e) =>
-        (category === "all" || e.category === category) &&
+        (category === "all" ||
+          expenseCategoryAmounts(e).some(
+            (part) => part.category === category,
+          )) &&
         e.title.toLocaleLowerCase("pl").includes(query.toLocaleLowerCase("pl")),
     )
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -1566,7 +1658,14 @@ export default function App() {
                         ? visible.slice(0, 5)
                         : visible
                       ).map((expense) => {
-                        const c = categoryMeta(expense.category);
+                        const names = [
+                          ...new Set(
+                            expenseCategoryAmounts(expense).map(
+                              (part) => part.category,
+                            ),
+                          ),
+                        ];
+                        const c = categoryMeta(names[0]);
                         return (
                           <tr key={expense.id}>
                             <td>
@@ -1585,7 +1684,7 @@ export default function App() {
                             </td>
                             <td>
                               <span className="category-tag">
-                                {expense.category}
+                                {names.join(" · ")}
                               </span>
                             </td>
                             <td className="date-cell">
@@ -1703,6 +1802,8 @@ export default function App() {
           participants={participants}
           initial={editing}
           receiptMode={receiptMode}
+          receiptCategories={group?.receipt_item_categories_enabled ?? false}
+          groupId={group?.id}
           onClose={() => {
             setShowForm(false);
             setEditing(null);

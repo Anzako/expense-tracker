@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session, undefer
 
 from expense_tracker.access import AccessContext, require_membership
 from expense_tracker.errors import InvalidData, NotFound
-from expense_tracker.models import Receipt
+from expense_tracker.models import Group, Receipt
 from expense_tracker.schemas import ExpenseRead, ExpenseWithReceipt
-from expense_tracker.services import create_expense
+from expense_tracker.services import create_expense, get_expense, replace_receipt_items
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_REQUEST_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 256 * 1024
@@ -42,6 +42,10 @@ def create_with_receipt(
     require_membership(session, group_id, access)
     content, mime_type = decode_image(data.image_base64)
     expense = create_expense(session, group_id, data.expense, access)
+    if data.items and not session.scalar(
+        select(Group.receipt_item_categories_enabled).where(Group.id == group_id)
+    ):
+        raise InvalidData("Kategoryzacja pozycji jest wyłączona w tej grupie.")
     session.add(
         Receipt(
             expense_id=expense.id,
@@ -51,7 +55,9 @@ def create_with_receipt(
         )
     )
     session.flush()
-    return expense.model_copy(update={"has_receipt": True})
+    if data.items:
+        replace_receipt_items(session, expense.id, data.items, expense.total_minor)
+    return get_expense(session, group_id, expense.id, access)
 
 
 def get_receipt(
