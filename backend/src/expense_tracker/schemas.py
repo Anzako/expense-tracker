@@ -134,6 +134,13 @@ class ExpenseUpdate(ExpenseWrite):
     version: StrictInt = Field(ge=1)
 
 
+class ExpenseWithReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expense: ExpenseWrite
+    image_base64: str
+
+
 class ExpenseParticipantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -150,6 +157,7 @@ class EqualShareRead(BaseModel):
 
 
 class ExpenseRead(BaseModel):
+    has_receipt: bool
     status: Literal["confirmed", "voided"]
     voided_at: datetime | None
     voided_by_user_id: UUID | None

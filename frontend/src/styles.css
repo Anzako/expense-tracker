@@ -1764,6 +1764,27 @@ main :is(input, textarea, select) {
   gap: 16px;
 }
 
+.expense-create-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.receipt-image {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+  margin: 12px 0;
+}
+
+.receipt-input pre {
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .balances-card {
   min-width: 0;
   padding: 20px;

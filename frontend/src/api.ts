@@ -37,6 +37,7 @@ export type ExpenseParticipant = {
 };
 
 export type ExpenseRecord = {
+  has_receipt: boolean;
   can_edit: boolean;
   paid_by_me: boolean;
   split_mode: "equal";
@@ -228,6 +229,27 @@ export function updateExpense(
   return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
     method: "PUT",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function createExpenseWithReceipt(
+  groupId: string,
+  expense: ExpenseInput,
+  file: File,
+): Promise<ExpenseRecord> {
+  const image = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string")
+        resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+      else reject(new Error("Nie udało się odczytać pliku."));
+    };
+    reader.onerror = () => reject(new Error("Nie udało się odczytać pliku."));
+    reader.readAsDataURL(file);
+  });
+  return request("/api/groups/" + groupId + "/expenses/with-receipt", {
+    method: "POST",
+    body: JSON.stringify({ expense, image_base64: image }),
   });
 }
 

@@ -673,6 +673,7 @@ def _expense_in_group(
 
 def _expense_read(expense: Expense, membership: GroupMembership) -> ExpenseRead:
     return ExpenseRead(
+        has_receipt=expense.has_receipt,
         split_mode=expense.split_mode,
         status=expense.status,
         voided_at=expense.voided_at,

@@ -48,6 +48,10 @@ Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package
 
 Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy, niezależnie od miesiąca.
 
+## Dodawanie z paragonu
+
+Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj paragon”. Przejrzyj tekst, wstaw rozpoznaną sumę lub datę i sprawdź je przed zapisem. Przy niejednoznacznym odczycie wypełnij brakujące pola ręcznie. Silnik OCR i polski model są dostarczane z frontendem. Zdjęcie trafia na serwer dopiero przy zapisie wydatku. Członkowie grupy otwierają je przyciskiem „Paragon” na liście wydatków.
+
 ## Równy podział wydatku
 
 W formularzu nowego wydatku zaznaczeni są aktywni uczestnicy grupy. Wybierz dowolny niepusty podzbiór i sprawdź kwotę przy każdej osobie przed zapisem. Płatnika wybiera się osobno. Jeśli wpiszesz nowego płatnika, zapis utworzy jego wpis w grupie. Wybór osób do podziału obejmuje uczestników dostępnych w formularzu. Edycja otwiera zapisany skład, także gdy ktoś został później wycofany. Kolejność podglądu wyznacza kolejność przydziału pojedynczych groszy.

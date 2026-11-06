@@ -2,6 +2,7 @@ from collections.abc import Callable
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, get_access_context
@@ -10,9 +11,11 @@ from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
+from expense_tracker.receipts import MAX_REQUEST_BYTES, create_with_receipt, get_receipt
 from expense_tracker.schemas import (
     ExpenseRead,
     ExpenseUpdate,
+    ExpenseWithReceipt,
     ExpenseWrite,
     GroupBalances,
     GroupCreate,
@@ -205,6 +208,52 @@ def post_expense(
     expense = _call(lambda: create_expense(session, group_id, payload, access))
     commit_session(session)
     return expense
+
+
+async def read_receipt_payload(request: Request) -> ExpenseWithReceipt:
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_REQUEST_BYTES:
+            raise HTTPException(413, "Zdjęcie jest za duże.")
+        content.extend(chunk)
+    try:
+        return ExpenseWithReceipt.model_validate_json(content)
+    except ValidationError:
+        raise HTTPException(422, "Sprawdź dane wydatku i zdjęcie.") from None
+
+
+receipt_payload_dependency = Depends(read_receipt_payload)
+
+
+@router.post(
+    "/groups/{group_id}/expenses/with-receipt",
+    response_model=ExpenseRead,
+    status_code=201,
+)
+def post_expense_with_receipt(
+    group_id: UUID,
+    payload: ExpenseWithReceipt = receipt_payload_dependency,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> ExpenseRead:
+    expense = _call(lambda: create_with_receipt(session, group_id, access, payload))
+    commit_session(session)
+    return expense
+
+
+@router.get("/groups/{group_id}/expenses/{expense_id}/receipt")
+def read_receipt(
+    group_id: UUID,
+    expense_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> Response:
+    receipt = _call(lambda: get_receipt(session, group_id, expense_id, access))
+    return Response(
+        receipt.content,
+        media_type=receipt.mime_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/groups/{group_id}/expenses/{expense_id}", response_model=ExpenseRead)

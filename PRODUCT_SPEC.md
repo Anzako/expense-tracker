@@ -66,6 +66,8 @@ Przykład: autor płaci 100 zł za zakupy, w tym produkt za 30 zł wyłącznie d
 
 ## 6. Dodawanie i odczytywanie paragonu
 
+Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie. Jednoznacznie rozpoznaną sumę i datę można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Kwota nadal dzieli się na poziomie całego wydatku.
+
 Docelowy przebieg:
 
 1. Użytkownik wybiera grupę i dodaje zdjęcie z telefonu.

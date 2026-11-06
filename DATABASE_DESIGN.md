@@ -185,7 +185,7 @@ Używane wyłącznie dla wydatku `split_mode = 'equal'`. Serwer oblicza i zapisu
 
 ### `receipts` — opcjonalny paragon wydatku
 
-Jeszcze nieutworzone. `id`, `group_id`, `expense_id`, metadane pliku zostają przy `receipt_files`.
+Migracja `7f3e0b92a6c4` dodaje pierwszy wariant tej tabeli. `expense_id` jest kluczem głównym, a `group_id` i `expense_id` tworzą złożony klucz obcy do wydatku. `mime_type` i `content` (PostgreSQL BYTEA) przechowują jeden obraz JPG, PNG albo WebP do 10 MB i 25 MP. Obraz zapisuje się w transakcji tworzenia wydatku i pozostaje w historii po anulowaniu. Pobranie wymaga aktywnego członkostwa w grupie.
 
 - `expense_id` jest obowiązkowy. `UNIQUE (expense_id)` — co najwyżej jeden paragon na wydatek.
 - FK `(group_id, expense_id)` do `expenses (group_id, id)`, żeby paragon nie przeszedł do innej grupy.
@@ -193,6 +193,8 @@ Jeszcze nieutworzone. `id`, `group_id`, `expense_id`, metadane pliku zostają pr
 - Usuwanie: dopóki etap bez kont kasuje wydatek fizycznie, przyszły klucz obcy może użyć `ON DELETE CASCADE` na tym załączniku. Docelowo wydatek ma być wycofywany, nie kasowany; to jest do poprawy razem z kontami, nie blokuje dodania tabeli.
 
 ### `receipt_files` — prywatne pliki
+
+Poniższy model wielu plików pozostaje propozycją. Pierwszy wariant zapisuje obraz bezpośrednio w `receipts`.
 
 `id`, `group_id`, `receipt_id`, `uploaded_by_user_id`, `storage_key` UNIQUE, `mime_type`, `size_bytes`, `sha256`, `created_at`, `status` (`pending`, `ready`, `failed`, `deleted`).
 
@@ -204,6 +206,8 @@ Jeszcze nieutworzone. `id`, `group_id`, `expense_id`, metadane pliku zostają pr
 - Przyszła zmiana dysku na prywatny magazyn chmurowy nie wymaga zmiany identyfikatorów paragonów.
 
 ### `ocr_runs` — próby lokalnego odczytu
+
+Pierwszy wariant OCR działa w przeglądarce i nie zapisuje surowego tekstu ani prób odczytu w bazie.
 
 `id`, `receipt_file_id` FK, `status` (`queued`, `running`, `succeeded`, `failed`), `engine`, `engine_version`, `started_at`, `finished_at`, `result_json`, `error_code`.
 

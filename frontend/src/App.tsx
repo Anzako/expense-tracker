@@ -3,6 +3,7 @@ import type { FocusEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import {
   ApiError,
   createExpense,
+  createExpenseWithReceipt,
   createGroup,
   createParticipant,
   voidExpense,
@@ -28,6 +29,7 @@ import {
 } from "./GroupControls";
 import type { GroupDraft } from "./GroupControls";
 import BalancesPanel from "./BalancesPanel";
+import { ReceiptInput, ReceiptViewer } from "./ReceiptInput";
 import {
   SELECTED_GROUP_STORAGE_KEY,
   budgetRemainingMinor,
@@ -54,6 +56,7 @@ const categories = [
   { name: "Pozostałe", color: "#9baeb6", icon: "dots" },
 ] as const;
 type Expense = {
+  hasReceipt: boolean;
   id: string;
   title: string;
   amount: number;
@@ -207,14 +210,16 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 function ExpenseForm({
   participants,
   initial,
+  receiptMode,
   onClose,
   onSave,
   unavailableMessage,
 }: {
   participants: Participant[];
   initial: Expense | null;
+  receiptMode: boolean;
   onClose: () => void;
-  onSave: (expense: ExpenseInput) => Promise<void>;
+  onSave: (expense: ExpenseInput, receipt?: File) => Promise<void>;
   unavailableMessage: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -224,6 +229,10 @@ function ExpenseForm({
   const [payerOpen, setPayerOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const localDate = formatLocalDate(new Date());
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [dateInput, setDateInput] = useState(
+    initial?.date ?? (receiptMode ? "" : localDate),
+  );
   const payerField = initialPayerField(
     participants,
     initial ? { payerId: initial.payerId, payer: initial.payer } : null,
@@ -378,15 +387,20 @@ function ExpenseForm({
       if (selected.length === 0)
         throw new Error("Wybierz co najmniej jedną osobę do podziału.");
       const payer = choosePayer(participants, payerQuery, payerId, pinnedLabel);
-      await onSave({
-        title,
-        total_minor: amount,
-        purchase_date: date,
-        category: String(data.get("category")),
-        ...payer,
-        split_mode: "equal",
-        participant_ids: selected,
-      });
+      if (receiptMode && !receiptFile)
+        throw new Error("Wybierz zdjęcie paragonu.");
+      await onSave(
+        {
+          title,
+          total_minor: amount,
+          purchase_date: date,
+          category: String(data.get("category")),
+          ...payer,
+          split_mode: "equal",
+          participant_ids: selected,
+        },
+        receiptFile ?? undefined,
+      );
       onClose();
     } catch (err) {
       setError(errorText(err));
@@ -411,7 +425,11 @@ function ExpenseForm({
         <div>
           <span className="eyebrow">MAŁY KROK, WIĘCEJ PORZĄDKU</span>
           <h2 id="form-title">
-            {initial ? "Popraw wydatek" : "Dodaj wydatek"}
+            {initial
+              ? "Popraw wydatek"
+              : receiptMode
+                ? "Dodaj wydatek z paragonu"
+                : "Dodaj wydatek"}
           </h2>
         </div>
         <button
@@ -427,6 +445,22 @@ function ExpenseForm({
         Kwota zapisze się w bazie na tym komputerze i zostanie po odświeżeniu.
       </p>
       <form onSubmit={(event) => void submit(event)}>
+        {receiptMode && (
+          <ReceiptInput
+            file={receiptFile}
+            disabled={saving}
+            onFile={setReceiptFile}
+            onApply={({ totalMinor, date }) => {
+              if (totalMinor !== undefined)
+                setAmountInput(minorToInput(totalMinor));
+              if (date && date <= localDate) setDateInput(date);
+              else if (date)
+                setError(
+                  "Rozpoznana data jest w przyszłości. Wpisz poprawną datę.",
+                );
+            }}
+          />
+        )}
         <label>
           Nazwa wydatku
           <input
@@ -455,7 +489,8 @@ function ExpenseForm({
             <input
               name="date"
               type="date"
-              defaultValue={initial?.date ?? localDate}
+              value={dateInput}
+              onChange={(event) => setDateInput(event.target.value)}
               max={localDate}
               required
             />
@@ -786,6 +821,8 @@ export default function App() {
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [receiptMode, setReceiptMode] = useState(false);
+  const [viewReceipt, setViewReceipt] = useState<string | null>(null);
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [notice, setNotice] = useState("");
@@ -866,6 +903,7 @@ export default function App() {
             date: row.purchase_date,
             payer: row.payer_display_name,
             payerId: row.payer_participant_id,
+            hasReceipt: row.has_receipt,
             version: row.version,
             canEdit: row.can_edit,
             paidByMe: row.paid_by_me,
@@ -895,6 +933,7 @@ export default function App() {
     setNotice("");
     setError("");
     setShowForm(false);
+    setViewReceipt(null);
     setEditing(null);
     setLoading(true);
   }
@@ -943,7 +982,7 @@ export default function App() {
       throw err;
     }
   }
-  async function saveExpense(payload: ExpenseInput) {
+  async function saveExpense(payload: ExpenseInput, receipt?: File) {
     if (!group) throw new Error("Brak grupy.");
     if (editing) {
       await updateExpense(group.id, editing.id, {
@@ -952,7 +991,8 @@ export default function App() {
       });
       setNotice(`Zapisano „${payload.title}”.`);
     } else {
-      await createExpense(group.id, payload);
+      if (receipt) await createExpenseWithReceipt(group.id, payload, receipt);
+      else await createExpense(group.id, payload);
       setNotice(`Dodano „${payload.title}”.`);
     }
     setMonth(payload.purchase_date.slice(0, 7));
@@ -1199,16 +1239,30 @@ export default function App() {
               </p>
             </div>
             {group && (
-              <button
-                className="primary"
-                onClick={() => {
-                  setEditing(null);
-                  setShowForm(true);
-                }}
-              >
-                <Icon name="plus" size={19} />
-                Dodaj wydatek
-              </button>
+              <div className="expense-create-actions">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setEditing(null);
+                    setReceiptMode(false);
+                    setShowForm(true);
+                  }}
+                >
+                  <Icon name="plus" size={19} />
+                  Dodaj wydatek
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setEditing(null);
+                    setReceiptMode(true);
+                    setShowForm(true);
+                  }}
+                >
+                  Dodaj z paragonu
+                </button>
+              </div>
             )}
           </div>
           {error && (
@@ -1560,12 +1614,22 @@ export default function App() {
                             </td>
                             <td className="amount-cell">
                               <div className="row-actions">
+                                {expense.hasReceipt && (
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={() => setViewReceipt(expense.id)}
+                                  >
+                                    Paragon
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="text-button"
                                   disabled={!expense.canEdit}
                                   onClick={() => {
                                     setEditing(expense);
+                                    setReceiptMode(false);
                                     setShowForm(true);
                                   }}
                                 >
@@ -1638,12 +1702,20 @@ export default function App() {
           key={editing?.id ?? "new"}
           participants={participants}
           initial={editing}
+          receiptMode={receiptMode}
           onClose={() => {
             setShowForm(false);
             setEditing(null);
           }}
           onSave={saveExpense}
           unavailableMessage={noParticipantMessage}
+        />
+      )}
+      {group && viewReceipt && (
+        <ReceiptViewer
+          groupId={group.id}
+          expenseId={viewReceipt}
+          onClose={() => setViewReceipt(null)}
         />
       )}
     </div>

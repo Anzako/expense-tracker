@@ -11,13 +11,15 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
     func,
+    select,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from expense_tracker.database import Base
 
@@ -203,6 +205,30 @@ class Category(Base):
     )
 
 
+class Receipt(Base):
+    __tablename__ = "receipts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "expense_id"],
+            ["expenses.group_id", "expenses.id"],
+            name="fk_receipts_expense",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "mime_type IN ('image/png', 'image/jpeg', 'image/webp')",
+            name="ck_receipts_mime",
+        ),
+        CheckConstraint(
+            "octet_length(content) BETWEEN 1 AND 10485760", name="ck_receipts_size"
+        ),
+    )
+
+    expense_id: Mapped[UUID] = mapped_column(primary_key=True)
+    group_id: Mapped[UUID] = mapped_column()
+    mime_type: Mapped[str] = mapped_column(String(16))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
 class Expense(Base):
     __tablename__ = "expenses"
     __table_args__ = (
@@ -244,6 +270,12 @@ class Expense(Base):
     group_id: Mapped[UUID] = mapped_column(nullable=False)
     payer_participant_id: Mapped[UUID] = mapped_column(nullable=False)
     category_id: Mapped[UUID] = mapped_column(nullable=False)
+    has_receipt: Mapped[bool] = column_property(
+        select(Receipt.expense_id)
+        .where(Receipt.expense_id == id)
+        .correlate_except(Receipt)
+        .exists()
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     purchase_date: Mapped[date] = mapped_column(Date, nullable=False)
     currency: Mapped[str] = mapped_column(

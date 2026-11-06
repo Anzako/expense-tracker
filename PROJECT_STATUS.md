@@ -10,7 +10,8 @@ Aktualizacja dokumentacji: 2026-11-06. Źródło: przegląd plików zdalnej gał
 - Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`. **Nie uruchamiano ich podczas tego przeglądu.**
 - Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
 - Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy.
-- OCR, pozycje paragonów, rejestrowanie spłat i synchronizacja offline pozostają poza obecną implementacją.
+- „Dodaj z paragonu” odczytuje polski tekst w przeglądarce i proponuje sumę oraz datę. Po zatwierdzeniu zapisuje zdjęcie w PostgreSQL. Członkowie grupy mogą je podejrzeć przy wydatku.
+- Strukturalne pozycje paragonów, rozdzielanie kosztów produktów, rejestrowanie spłat i synchronizacja offline pozostają do wdrożenia.
 
 ## Ważne rozbieżności dokumentacji
 - Poprzednia wersja tego pliku (2026-11-04) twierdziła, że konta nie istnieją; na aktualnej gałęzi są już zaimplementowane mechanizmy kont, sesji i członkostwa.
@@ -31,6 +32,7 @@ Aktualizacja dokumentacji: 2026-11-06. Źródło: przegląd plików zdalnej gał
 4. Dopiero po tej weryfikacji wybrać następny zakres funkcjonalny ze specyfikacji.
 
 ## Historia
+- 2026-11-06: dodano osobny formularz paragonu, lokalny OCR i migrację zapisu zdjęć. Przeszły 43 testy backendu bez PostgreSQL i 20 testów frontendu. W przeglądarce potwierdzono odczyt syntetycznego paragonu. Weryfikacja zapisu i pobierania na PostgreSQL pozostaje do CI.
 - 2026-11-06: dodano odczyt sald i propozycji przelewów dla zatwierdzonych wydatków. Lokalnie przeszło 38 testów backendu bez PostgreSQL i 18 testów frontendu. Testy integracyjne PostgreSQL czekają na CI.
 - 2026-11-04: poprzedni status dokumentował etap przed wdrożeniem kont.
 - 2026-11-06: audyt zdalnego `main`, synchronizacja instrukcji i statusu; brak lokalnego uruchomienia.
