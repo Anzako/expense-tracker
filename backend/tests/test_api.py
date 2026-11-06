@@ -9,15 +9,19 @@ from expense_tracker.main import app
 
 
 def test_failed_commit_returns_error_and_stores_nothing(
-    clean_database: None, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    del clean_database
-
     def fail_commit(self: Session) -> None:
         raise RuntimeError("commit failed")
 
     monkeypatch.setattr(Session, "commit", fail_commit)
-    with TestClient(app, raise_server_exceptions=False) as raw:
+    with TestClient(
+        app,
+        base_url="https://testserver",
+        headers=client.headers,
+        cookies=client.cookies,
+        raise_server_exceptions=False,
+    ) as raw:
         response = raw.post("/api/groups", json={"name": "Niezatwierdzona"})
         assert response.status_code >= 500
         listed = raw.get("/api/groups")
@@ -61,6 +65,7 @@ def test_expense_is_stored_updated_and_deleted(client: TestClient) -> None:
     edited = client.put(
         f"/api/groups/{group['id']}/expenses/{body['id']}",
         json={
+            "version": body["version"],
             "title": "Warzywa i owoce",
             "total_minor": 6800,
             "purchase_date": today,
@@ -73,7 +78,9 @@ def test_expense_is_stored_updated_and_deleted(client: TestClient) -> None:
     assert edited.json()["payer_display_name"] == "Gabi"
     assert edited.json()["version"] == 2
 
-    removed = client.delete(f"/api/groups/{group['id']}/expenses/{body['id']}")
+    removed = client.delete(
+        f"/api/groups/{group['id']}/expenses/{body['id']}?version=2"
+    )
     assert removed.status_code == 204
     assert client.get(f"/api/groups/{group['id']}/expenses").json() == []
 
@@ -184,12 +191,12 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
 
     renamed_conflict = client.patch(
         f"/api/groups/{group['id']}/participants/{hania['id']}",
-        json={"display_name": "gabi"},
+        json={"display_name": "gabi", "version": 1},
     )
     assert renamed_conflict.status_code == 409
     renamed = client.patch(
         f"/api/groups/{group['id']}/participants/{hania['id']}",
-        json={"display_name": "Hania Maria"},
+        json={"display_name": "Hania Maria", "version": 1},
     )
     assert renamed.status_code == 200
     assert renamed.json()["display_name"] == "Hania Maria"
@@ -205,11 +212,13 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
         },
     )
     assert foreign.status_code == 422
-    stolen = client.post(f"/api/groups/{other['id']}/participants/{hania['id']}/retire")
+    stolen = client.post(
+        f"/api/groups/{other['id']}/participants/{hania['id']}/retire?version=1"
+    )
     assert stolen.status_code == 404
 
     retired = client.post(
-        f"/api/groups/{group['id']}/participants/{hania['id']}/retire"
+        f"/api/groups/{group['id']}/participants/{hania['id']}/retire?version=2"
     )
     assert retired.status_code == 200
     assert retired.json()["retired_at"] is not None
@@ -227,48 +236,26 @@ def test_participant_names_retire_and_payer_by_name(client: TestClient) -> None:
     assert restored.json()["id"] == hania["id"]
     assert restored.json()["retired_at"] is None
 
-    client.post(f"/api/groups/{group['id']}/participants/{gabi['id']}/retire")
+    client.post(f"/api/groups/{group['id']}/participants/{gabi['id']}/retire?version=1")
     ja = next(
         person
         for person in client.get(f"/api/groups/{group['id']}/participants").json()
         if person["display_name"] == "Ja"
     )
-    client.post(f"/api/groups/{group['id']}/participants/{ja['id']}/retire")
-    last = client.post(f"/api/groups/{group['id']}/participants/{hania['id']}/retire")
-    assert last.status_code == 422
-    assert last.json()["detail"] == (
-        "Nie można wycofać ostatniej aktywnej osoby w grupie."
+    owner_retire = client.post(
+        f"/api/groups/{group['id']}/participants/{ja['id']}/retire?version=1"
     )
-
-    fresh = client.post(
-        f"/api/groups/{group['id']}/expenses",
-        json={
-            "title": "Bilet",
-            "total_minor": 100,
-            "purchase_date": today,
-            "category": "Transport",
-            "payer_name": "Beata   Maria",
-        },
+    assert owner_retire.status_code == 422
+    stale = client.post(
+        f"/api/groups/{group['id']}/participants/{hania['id']}/retire?version=1"
     )
-    assert fresh.status_code == 201
-    assert fresh.json()["payer_display_name"] == "Beata Maria"
-    future = client.post(
-        f"/api/groups/{group['id']}/expenses",
-        json={
-            "title": "Jutro",
-            "total_minor": 100,
-            "purchase_date": (date.today() + timedelta(days=1)).isoformat(),
-            "category": "Transport",
-            "payer_name": "Ola",
-        },
+    assert stale.status_code == 409
+    assert (
+        client.post(
+            f"/api/groups/{group['id']}/participants/{hania['id']}/retire?version=4"
+        ).status_code
+        == 200
     )
-    assert future.status_code == 422
-    names = [
-        person["display_name"]
-        for person in client.get(f"/api/groups/{group['id']}/participants").json()
-    ]
-    assert names == ["Hania Maria", "Beata Maria"]
-    assert "Ola" not in names
 
 
 def test_create_participant_documents_both_success_statuses() -> None:

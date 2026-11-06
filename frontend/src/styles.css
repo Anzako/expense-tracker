@@ -1756,3 +1756,24 @@ main :is(input, textarea, select) {
 .split-preview ol {
   padding-left: 20px;
 }
+
+.auth-card {
+  width: min(100% - 32px, 460px);
+  margin: 36px auto;
+}
+.auth-card fieldset {
+  border: 0;
+  padding: 0;
+}
+.session-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #fdfdfb;
+  border-bottom: 1px solid var(--border);
+}

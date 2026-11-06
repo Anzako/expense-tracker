@@ -5,7 +5,9 @@ from uuid import UUID
 from pydantic import (
     BaseModel,
     ConfigDict,
+    EmailStr,
     Field,
+    SecretStr,
     StrictInt,
     field_validator,
     model_validator,
@@ -82,9 +84,11 @@ class ParticipantRead(BaseModel):
     display_name: str
     created_at: datetime
     retired_at: datetime | None = None
+    version: int
 
 
 class ParticipantRename(BaseModel):
+    version: StrictInt = Field(ge=1)
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     display_name: str = Field(min_length=1, max_length=100)
@@ -125,6 +129,10 @@ class ExpenseWrite(BaseModel):
         return self
 
 
+class ExpenseUpdate(ExpenseWrite):
+    version: StrictInt = Field(ge=1)
+
+
 class ExpenseParticipantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -141,6 +149,11 @@ class EqualShareRead(BaseModel):
 
 
 class ExpenseRead(BaseModel):
+    status: Literal["confirmed", "voided"]
+    voided_at: datetime | None
+    voided_by_user_id: UUID | None
+    can_edit: bool
+    paid_by_me: bool
     split_mode: Literal["equal"]
     participants: list[ExpenseParticipantRead]
     equal_shares: list[EqualShareRead]
@@ -157,3 +170,33 @@ class ExpenseRead(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    email: EmailStr = Field(max_length=254)
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class RegisterRequest(LoginRequest):
+    display_name: str = Field(min_length=1, max_length=100)
+    password: SecretStr = Field(min_length=15, max_length=128)
+
+    @field_validator("display_name")
+    @classmethod
+    def trim_display_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Podaj nazwę wyświetlaną.")
+        return value.strip()
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    email: str
+    display_name: str
+
+
+class SessionResponse(BaseModel):
+    user: UserResponse
+    expires_at: datetime

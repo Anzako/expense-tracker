@@ -1,15 +1,17 @@
 from collections.abc import Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, get_access_context
+from expense_tracker.auth_dependencies import protect_mutation
 from expense_tracker.dependencies import commit_session, get_session
-from expense_tracker.errors import Conflict, InvalidData, NotFound
+from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
 from expense_tracker.schemas import (
     ExpenseRead,
+    ExpenseUpdate,
     ExpenseWrite,
     GroupCreate,
     GroupRead,
@@ -22,7 +24,6 @@ from expense_tracker.services import (
     add_participant,
     create_expense,
     create_group,
-    delete_expense,
     get_expense,
     list_expenses,
     list_groups,
@@ -31,9 +32,22 @@ from expense_tracker.services import (
     retire_participant,
     update_expense,
     update_group,
+    void_expense,
 )
 
-router = APIRouter(prefix="/api")
+
+def protect_write(request: Request) -> None:
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        protect_mutation(
+            request,
+            request.app.state.settings,
+            request.headers.get("X-CSRF-Protection"),
+        )
+
+
+router = APIRouter(
+    prefix="/api", dependencies=[Depends(get_access_context), Depends(protect_write)]
+)
 session_dependency = Depends(get_session)
 access_dependency = Depends(get_access_context)
 
@@ -43,6 +57,8 @@ def _call[T](action: Callable[[], T]) -> T:
         return action()
     except NotFound as exc:
         raise HTTPException(status_code=404, detail=exc.message) from exc
+    except Forbidden as exc:
+        raise HTTPException(status_code=403, detail=exc.message) from exc
     except Conflict as exc:
         raise HTTPException(status_code=409, detail=exc.message) from exc
     except InvalidData as exc:
@@ -63,7 +79,7 @@ def post_group(
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> Group:
-    group = create_group(session, payload, access)
+    group = _call(lambda: create_group(session, payload, access))
     commit_session(session)
     return group
 
@@ -143,11 +159,12 @@ def patch_participant(
 def post_retire_participant(
     group_id: UUID,
     participant_id: UUID,
+    version: int = Query(ge=1),
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> GroupParticipant:
     participant = _call(
-        lambda: retire_participant(session, group_id, participant_id, access)
+        lambda: retire_participant(session, group_id, participant_id, access, version)
     )
     commit_session(session)
     return participant
@@ -193,7 +210,7 @@ def get_one_expense(
 def put_expense(
     group_id: UUID,
     expense_id: UUID,
-    payload: ExpenseWrite,
+    payload: ExpenseUpdate,
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> ExpenseRead:
@@ -208,9 +225,10 @@ def put_expense(
 def remove_expense(
     group_id: UUID,
     expense_id: UUID,
+    version: int = Query(ge=1),
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> Response:
-    _call(lambda: delete_expense(session, group_id, expense_id, access))
+    _call(lambda: void_expense(session, group_id, expense_id, access, version))
     commit_session(session)
     return Response(status_code=204)

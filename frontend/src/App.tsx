@@ -5,7 +5,7 @@ import {
   createExpense,
   createGroup,
   createParticipant,
-  deleteExpense,
+  voidExpense,
   listExpenses,
   listGroups,
   listParticipants,
@@ -60,6 +60,9 @@ type Expense = {
   date: string;
   payer: string;
   payerId: string;
+  version: number;
+  canEdit: boolean;
+  paidByMe: boolean;
   participants: ExpenseParticipant[];
 };
 function formatLocalDate(day: Date): string {
@@ -862,6 +865,9 @@ export default function App() {
             date: row.purchase_date,
             payer: row.payer_display_name,
             payerId: row.payer_participant_id,
+            version: row.version,
+            canEdit: row.can_edit,
+            paidByMe: row.paid_by_me,
             participants: row.participants,
           })),
         );
@@ -939,7 +945,10 @@ export default function App() {
   async function saveExpense(payload: ExpenseInput) {
     if (!group) throw new Error("Brak grupy.");
     if (editing) {
-      await updateExpense(group.id, editing.id, payload);
+      await updateExpense(group.id, editing.id, {
+        ...payload,
+        version: editing.version,
+      });
       setNotice(`Zapisano „${payload.title}”.`);
     } else {
       await createExpense(group.id, payload);
@@ -973,7 +982,14 @@ export default function App() {
   }
   async function renamePerson(id: string, displayName: string) {
     if (!group) throw new Error("Brak grupy.");
-    const saved = await renameParticipant(group.id, id, displayName);
+    const person = participants.find((item) => item.id === id);
+    if (!person) throw new Error("Nie znaleziono osoby.");
+    const saved = await renameParticipant(
+      group.id,
+      id,
+      displayName,
+      person.version,
+    );
     setParticipants((current) =>
       current.map((person) => (person.id === id ? saved : person)),
     );
@@ -987,15 +1003,17 @@ export default function App() {
   }
   async function retirePerson(id: string) {
     if (!group) throw new Error("Brak grupy.");
-    await retireParticipant(group.id, id);
+    const person = participants.find((item) => item.id === id);
+    if (!person) throw new Error("Nie znaleziono osoby.");
+    await retireParticipant(group.id, id, person.version);
     setParticipants((current) => current.filter((person) => person.id !== id));
   }
   async function removeExpense(expense: Expense) {
     if (!group) return;
-    if (!window.confirm(`Usunąć „${expense.title}”?`)) return;
+    if (!window.confirm(`Anulować „${expense.title}”?`)) return;
     try {
-      await deleteExpense(group.id, expense.id);
-      setNotice(`Usunięto „${expense.title}”.`);
+      await voidExpense(group.id, expense.id, expense.version);
+      setNotice(`Anulowano „${expense.title}”.`);
       setReloadToken((value) => value + 1);
     } catch (err) {
       setError(errorText(err));
@@ -1007,10 +1025,8 @@ export default function App() {
   const remaining = budget == null ? null : budgetRemainingMinor(total, budget);
   const budgetPercent =
     budget == null ? null : budgetSpentPercent(total, budget);
-  // TODO(accounts): „Ja” means the local user until logins exist. Renaming
-  // that person drops this total and the TY avatar.
   const paidByMe = monthly
-    .filter((e) => e.payer === "Ja")
+    .filter((e) => e.paidByMe)
     .reduce((sum, e) => sum + e.amount, 0);
   const categoryTotals = categories.map((c) => ({
     ...c,
@@ -1340,8 +1356,8 @@ export default function App() {
                   </div>
                   <strong className="stat-value">{showMoney(paidByMe)}</strong>
                   <div className="stat-foot">
-                    <span className="small-avatar">TY</span>Opłacone przez „Ja”
-                    · bez rozliczenia
+                    <span className="small-avatar">TY</span>Opłacone przez
+                    Ciebie · bez rozliczenia
                   </div>
                 </article>
               </section>
@@ -1509,9 +1525,9 @@ export default function App() {
                             <td>
                               {/* TODO(accounts): same „Ja” stand-in as the payment total. */}
                               <span
-                                className={`payer-avatar ${expense.payer === "Ja" ? "" : "other"}`}
+                                className={`payer-avatar ${expense.paidByMe ? "" : "other"}`}
                               >
-                                {expense.payer === "Ja"
+                                {expense.paidByMe
                                   ? "TY"
                                   : expense.payer.slice(0, 2).toUpperCase()}
                               </span>
@@ -1527,6 +1543,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   className="text-button"
+                                  disabled={!expense.canEdit}
                                   onClick={() => {
                                     setEditing(expense);
                                     setShowForm(true);
@@ -1537,9 +1554,10 @@ export default function App() {
                                 <button
                                   type="button"
                                   className="text-button"
+                                  disabled={!expense.canEdit}
                                   onClick={() => void removeExpense(expense)}
                                 >
-                                  Usuń
+                                  Anuluj
                                 </button>
                               </div>
                             </td>

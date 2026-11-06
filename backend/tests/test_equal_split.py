@@ -47,7 +47,9 @@ def test_expense_split_create_update_read(client: TestClient) -> None:
     assert [row["amount_minor"] for row in created["equal_shares"]] == [34, 34, 33]
     url = f"{root}/expenses/{created['id']}"
 
-    response = client.put(url, json={**payload, "participant_ids": [b, a]})
+    response = client.put(
+        url, json={**payload, "version": 1, "participant_ids": [b, a]}
+    )
     assert response.status_code == 200
     edited = response.json()
     assert edited["payer_participant_id"] == payer
@@ -58,9 +60,9 @@ def test_expense_split_create_update_read(client: TestClient) -> None:
     assert client.get(url).json() == edited
     assert client.get(f"{root}/expenses").json() == [edited]
 
-    assert client.post(f"{root}/participants/{b}/retire").status_code == 200
+    assert client.post(f"{root}/participants/{b}/retire?version=1").status_code == 200
     assert client.get(url).json() == edited
-    response = client.put(url, json={**payload, "total_minor": 1})
+    response = client.put(url, json={**payload, "version": 2, "total_minor": 1})
     assert response.status_code == 200
     assert response.json()["equal_shares"] == [
         {"participant_id": b, "amount_minor": 1},
@@ -79,7 +81,10 @@ def test_invalid_split_leaves_expense_and_participants_unchanged(
     retired = client.post(f"{root}/participants", json={"display_name": "Ela"}).json()[
         "id"
     ]
-    assert client.post(f"{root}/participants/{retired}/retire").status_code == 200
+    assert (
+        client.post(f"{root}/participants/{retired}/retire?version=1").status_code
+        == 200
+    )
     payload = {
         "title": "Zakupy",
         "total_minor": 101,
@@ -102,7 +107,10 @@ def test_invalid_split_leaves_expense_and_participants_unchanged(
         {"split_mode": "items"},
         {"total_minor": 1.5},
     ):
-        assert client.put(url, json={**payload, **invalid}).status_code == 422
+        assert (
+            client.put(url, json={**payload, "version": 1, **invalid}).status_code
+            == 422
+        )
         assert client.get(url).json() == created
 
     payload.pop("payer_participant_id")

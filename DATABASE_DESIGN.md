@@ -69,13 +69,13 @@ Limity akceptowanych kwot ustalimy w walidacji API. Nie wykorzystujemy całego z
 | Pole | Znaczenie |
 | --- | --- |
 | `id` PK | Identyfikator konta. |
-| `username`, `username_key` UNIQUE | Nazwa do zapraszania i jej znormalizowana postać do wyszukiwania/logowania. Politykę dozwolonych znaków ustalimy przed implementacją. |
+| `email` UNIQUE | Adres logowania zapisany małymi literami i porównywany bez rozróżniania wielkości liter. |
 | `display_name` | Nazwa wyświetlana, np. Gabi; nie jest unikalnym identyfikatorem. |
 | `password_hash` | Hash hasła wraz z informacją o algorytmie; nigdy hasło jawne. |
 | `is_active` | Możliwość zablokowania logowania bez zrywania historii finansowej. |
 | `created_at`, `updated_at` | Czas utworzenia i zmiany. |
 
-E-mail i odzyskiwanie hasła nie są jeszcze ustalone. Nie dodajemy wymogu e-maila jako ukrytego warunku pierwszej wersji.
+Etap 2 używa e-maila do logowania i przechowuje osobną, nieunikalną nazwę wyświetlaną. Weryfikacja adresu i odzyskiwanie hasła są poza tym etapem.
 
 ### `auth_sessions` — sesje logowania
 
@@ -107,13 +107,13 @@ Propozycja: losowy token sesji w bezpiecznym ciasteczku; w bazie wyłącznie jeg
 
 ### `group_memberships` — kto może wejść do grupy
 
-`id`, `group_id`, `user_id` FK, `participant_id`, `role_id`, `status` (`active`, `left`, `revoked`), `joined_at`, opcjonalne `ended_at`.
+`id`, `group_id`, `user_id` FK, `participant_id`, `is_owner`, `status` (`active`, `left`, `revoked`), `joined_at`, opcjonalne `ended_at`.
 
 Ograniczenia:
 
 - `UNIQUE (group_id, user_id)` — jedno członkostwo konta w grupie, reaktywowane zamiast mnożenia rekordów.
 - `UNIQUE (participant_id)` — uczestnik nie jest równocześnie powiązany z kilkoma kontami.
-- `(group_id, participant_id)` FK do uczestników; `(group_id, role_id)` FK do ról.
+- `(group_id, participant_id)` wskazuje uczestnika tej samej grupy. Etap 2 ma jednego aktywnego właściciela grupy. Konfigurowane role pozostają projektem.
 - Dostęp wymaga aktywnego członkostwa i aktywnego konta.
 
 Brak członkostwa dla uczestnika oznacza osobę ręcznie dodaną bez dostępu. Powiązanie z kontem odbywa się jawnie w procesie zaakceptowania zaproszenia; nie przepina historycznego uczestnika na podstawie podobieństwa nazw. Szczegóły akceptacji są propozycją, wymagają potwierdzenia.
@@ -127,11 +127,11 @@ Proponowane role startowe: właściciel, zarządzający, uczestnik. Proponowane 
 
 Własny wydatek autor edytuje na podstawie uzgodnionej reguły, ale nadal musi mieć dostęp do grupy. Prawo edycji przypisań w cudzym wydatku jest oddzielone od prawa edycji jego kwot. Zestawy uprawnień i ich wartości domyślne nie są jeszcze uzgodnione. Serwis musi chronić przed usunięciem ostatniego właściciela oraz samodzielnym nadaniem sobie praw.
 
-### `group_invitations` — zaproszenia po nazwie
+### `group_invitations` — projekt zaproszeń
 
 `id`, `group_id`, `invited_user_id` FK, `invited_by_user_id` FK, opcjonalne `participant_id`, `role_id`, `status` (`pending`, `accepted`, `declined`, `cancelled`, `expired`), `created_at`, `expires_at`, `responded_at`.
 
-Nazwa służy do znalezienia konta, ale zaproszenie wskazuje już stabilne `user_id`. Częściowy indeks unikalny `(group_id, invited_user_id) WHERE status = 'pending'` zapobiega duplikatom. Opcjonalny uczestnik i rola muszą należeć do tej samej grupy. Przyjęcie zaproszenia i utworzenie członkostwa następują w jednej transakcji, z ponownym sprawdzeniem adresata i aktualnego stanu.
+Sposób wyszukiwania kont wymaga uzgodnienia. Zaproszenie wskazuje stabilne `user_id`. Częściowy indeks unikalny `(group_id, invited_user_id) WHERE status = 'pending'` zapobiega duplikatom. Opcjonalny uczestnik i rola muszą należeć do tej samej grupy. Przyjęcie zaproszenia i utworzenie członkostwa następują w jednej transakcji, z ponownym sprawdzeniem adresata i aktualnego stanu.
 
 ## 6. Wydatek i jego uczestnicy
 
@@ -377,7 +377,7 @@ Przed każdą migracją na używanej bazie robimy backup. Testujemy przejście o
 
 Nie musimy rozstrzygać wszystkiego przed utworzeniem kont i grup. Przed uruchomieniem odpowiedniej funkcji trzeba ustalić:
 
-1. Sposób logowania (propozycja: nazwa i hasło), politykę nazw oraz akceptację zaproszeń/łączenie uczestników.
+1. Akceptację zaproszeń, wyszukiwanie kont i jawne łączenie uczestników z kontami.
 2. Domyślne role i prawa do cudzych przypisań, zdjęć, anulowania i spłat.
 3. Pełność podziału sztuk, zasady rabatu ogólnego i regułę rozdzielania groszy.
 4. Opłaty dodatkowe, zwroty, nadpłaty, opuszczanie grup oraz historię zmian.

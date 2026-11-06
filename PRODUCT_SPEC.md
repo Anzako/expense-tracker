@@ -180,9 +180,11 @@ Kolejność realizacji:
 
 ## 14. Decyzje pozostałe do uzgodnienia
 
-Nie traktować poniższych kwestii jako już ustalonego zachowania:
+W Etapie 2 konta logują się unikalnym adresem e-mail i hasłem. Nazwa wyświetlana może się powtarzać. Członek może dodać wydatek, zmienić własny lub go anulować. Właściciel może także zmieniać i anulować pozostałe wydatki grupy, w tym historyczne. Starszą grupę przypisuje administrator, a uczestnik bez konta pozostaje osobnym rekordem.
 
-1. Akceptacja zaproszeń, unikalność/wyszukiwanie nazw i późniejsze łączenie ręcznego uczestnika z kontem.
+Pozostałe kwestie:
+
+1. Akceptacja zaproszeń, wyszukiwanie kont i późniejsze łączenie ręcznego uczestnika z kontem.
 2. Uprawnienia do zmiany przypisań cudzych wydatków, usuwania, spłat i oglądania zdjęć; szczegóły konfigurowania ról.
 3. Podział częściowo przypisanej ilości sztuk i ewentualne mieszanie metod w jednej pozycji.
 4. Domyślna metoda i dokładne reguły rabatu na cały paragon.

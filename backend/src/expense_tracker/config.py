@@ -19,3 +19,12 @@ class Settings(BaseSettings):
     postgres_db: str = "expense_tracker"
     postgres_user: str = "expense_tracker"
     postgres_password: SecretStr = Field(min_length=1)
+
+    session_cookie_secure: bool = True
+    session_lifetime_hours: int = Field(default=24, ge=1, le=168)
+    auth_allowed_origins: list[str] = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ]

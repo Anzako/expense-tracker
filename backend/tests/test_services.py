@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from conftest import TEST_USER_ID
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,6 +12,7 @@ from expense_tracker.errors import Conflict, InvalidData, NotFound
 from expense_tracker.models import Category, Expense, Group, GroupParticipant
 from expense_tracker.names import distinct_active_name, participant_name_key
 from expense_tracker.schemas import (
+    ExpenseUpdate,
     ExpenseWrite,
     GroupCreate,
     ParticipantCreate,
@@ -23,7 +25,6 @@ from expense_tracker.services import (
     add_participant,
     create_expense,
     create_group,
-    delete_expense,
     list_expenses,
     list_groups,
     list_participants,
@@ -31,11 +32,12 @@ from expense_tracker.services import (
     retire_participant,
     seed_default_group,
     update_expense,
+    void_expense,
 )
 
 
 def _group(session: Session, name: str = "Dom") -> object:
-    return create_group(session, GroupCreate(name=name), AccessContext())
+    return create_group(session, GroupCreate(name=name), AccessContext(TEST_USER_ID))
 
 
 def _participant(session: Session, group_id: object, name: str = "Ja") -> object:
@@ -52,7 +54,10 @@ def _participant(session: Session, group_id: object, name: str = "Ja") -> object
         if existing is not None:
             return existing
     return add_participant(
-        session, group_id, ParticipantCreate(display_name=name), AccessContext()
+        session,
+        group_id,
+        ParticipantCreate(display_name=name),
+        AccessContext(TEST_USER_ID),
     ).participant
 
 
@@ -81,7 +86,7 @@ def _expense(
         session,
         group_id,
         ExpenseWrite(**payload),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
 
 
@@ -89,10 +94,14 @@ def test_seed_creates_default_group_once(db_session: Session) -> None:
     assert seed_default_group(db_session) is True
     assert seed_default_group(db_session) is False
 
-    groups = list_groups(db_session, AccessContext())
+    groups = list(db_session.scalars(select(Group)))
     assert [group.name for group in groups] == ["Nasze gospodarstwo"]
     assert groups[0].kind == "home"
-    participants = list_participants(db_session, groups[0].id, AccessContext())
+    participants = list(
+        db_session.scalars(
+            select(GroupParticipant).where(GroupParticipant.group_id == groups[0].id)
+        )
+    )
     assert [person.display_name for person in participants] == ["Ja"]
 
 
@@ -126,20 +135,35 @@ def test_seed_adds_ja_when_a_group_has_no_active_participant(
     assert seed_default_group(db_session) is True
     assert [
         person.display_name
-        for person in list_participants(db_session, empty.id, AccessContext())
+        for person in db_session.scalars(
+            select(GroupParticipant).where(
+                GroupParticipant.group_id == empty.id,
+                GroupParticipant.retired_at.is_(None),
+            )
+        )
     ] == ["Ja"]
     assert [
         person.display_name
-        for person in list_participants(db_session, staffed.id, AccessContext())
+        for person in db_session.scalars(
+            select(GroupParticipant).where(
+                GroupParticipant.group_id == staffed.id,
+                GroupParticipant.retired_at.is_(None),
+            )
+        )
     ] == ["Gabi"]
     assert [
         person.display_name
-        for person in list_participants(db_session, retired_group.id, AccessContext())
+        for person in db_session.scalars(
+            select(GroupParticipant).where(
+                GroupParticipant.group_id == retired_group.id,
+                GroupParticipant.retired_at.is_(None),
+            )
+        )
     ] == ["Ja"]
     assert seed_default_group(db_session) is False
 
 
-def test_anonymous_access_lists_every_group_until_accounts_exist(
+def test_account_without_memberships_lists_no_groups(
     db_session: Session,
 ) -> None:
     _group(db_session, "A")
@@ -148,7 +172,7 @@ def test_anonymous_access_lists_every_group_until_accounts_exist(
     names = {
         group.name for group in list_groups(db_session, AccessContext(user_id=uuid4()))
     }
-    assert names == {"A", "B"}
+    assert names == set()
 
 
 def test_active_participant_names_are_unique_after_normalisation(
@@ -167,19 +191,23 @@ def test_active_participant_names_are_unique_after_normalisation(
         db_session,
         group.id,
         ParticipantCreate(display_name="Hania   Maria"),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     ).participant
     assert saved.display_name == "Hania Maria"
     assert saved.name_key == participant_name_key("Hania   Maria")
     assert first.name_key == "hania"
     names = {
         person.display_name
-        for person in list_participants(db_session, group.id, AccessContext())
+        for person in list_participants(
+            db_session, group.id, AccessContext(TEST_USER_ID)
+        )
     }
     assert names == {"Ja", "Hania", "Hania Maria"}
     assert {
         person.display_name
-        for person in list_participants(db_session, other.id, AccessContext())
+        for person in list_participants(
+            db_session, other.id, AccessContext(TEST_USER_ID)
+        )
     } == {"Ja", "hania"}
 
 
@@ -187,7 +215,9 @@ def test_expense_round_trip_uses_integer_grosze(db_session: Session) -> None:
     group = _group(db_session)
     payer = _participant(db_session, group.id)
     created = _expense(db_session, group.id, payer.id, total_minor=10)
-    stored = list_expenses(db_session, group.id, AccessContext(), month=None)
+    stored = list_expenses(
+        db_session, group.id, AccessContext(TEST_USER_ID), month=None
+    )
 
     assert stored[0].id == created.id
     assert stored[0].total_minor == 10
@@ -208,28 +238,31 @@ def test_month_filter_and_update_and_delete(db_session: Session) -> None:
     _expense(db_session, group.id, payer.id, title="Wcześniej", purchase_date=earlier)
 
     month = f"{today.year:04d}-{today.month:02d}"
-    visible = list_expenses(db_session, group.id, AccessContext(), month)
+    visible = list_expenses(db_session, group.id, AccessContext(TEST_USER_ID), month)
     assert [item.title for item in visible] == ["Dziś"]
 
     updated = update_expense(
         db_session,
         group.id,
         current.id,
-        ExpenseWrite(
+        ExpenseUpdate(
+            version=1,
             title="Dziś poprawione",
             total_minor=99,
             purchase_date=today,
             category="Transport",
             payer_participant_id=payer.id,
         ),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
     assert updated.title == "Dziś poprawione"
     assert updated.total_minor == 99
     assert updated.version == 2
 
-    delete_expense(db_session, group.id, current.id, AccessContext())
-    assert list_expenses(db_session, group.id, AccessContext(), month) == []
+    void_expense(
+        db_session, group.id, current.id, AccessContext(TEST_USER_ID), updated.version
+    )
+    assert list_expenses(db_session, group.id, AccessContext(TEST_USER_ID), month) == []
 
 
 def test_payer_must_belong_to_the_group(db_session: Session) -> None:
@@ -254,18 +287,23 @@ def test_unknown_category_future_date_and_missing_rows(db_session: Session) -> N
             purchase_date=date.today() + timedelta(days=1),
         )
     with pytest.raises(NotFound):
-        list_expenses(db_session, uuid4(), AccessContext(), None)
+        list_expenses(db_session, uuid4(), AccessContext(TEST_USER_ID), None)
     with pytest.raises(InvalidData):
-        list_expenses(db_session, group.id, AccessContext(), "2026-13")
+        list_expenses(db_session, group.id, AccessContext(TEST_USER_ID), "2026-13")
 
 
 def test_retired_participant_cannot_pay_and_is_hidden(db_session: Session) -> None:
     group = _group(db_session)
-    payer = _participant(db_session, group.id)
+    payer = _participant(db_session, group.id, "Emil")
     payer.retired_at = datetime.now(UTC)
     db_session.flush()
 
-    assert list_participants(db_session, group.id, AccessContext()) == []
+    assert [
+        person.display_name
+        for person in list_participants(
+            db_session, group.id, AccessContext(TEST_USER_ID)
+        )
+    ] == ["Ja"]
     with pytest.raises(InvalidData):
         _expense(db_session, group.id, payer.id)
 
@@ -309,7 +347,9 @@ def test_month_bounds_include_the_last_day_only(db_session: Session) -> None:
     def titles(month: str) -> list[str]:
         return [
             item.title
-            for item in list_expenses(db_session, group.id, AccessContext(), month)
+            for item in list_expenses(
+                db_session, group.id, AccessContext(TEST_USER_ID), month
+            )
         ]
 
     assert titles("2026-12") == ["koniec-roku"]
@@ -354,17 +394,22 @@ def test_readding_a_retired_name_reactivates_that_row(db_session: Session) -> No
     group = _group(db_session)
     hania = _participant(db_session, group.id, "Hania")
     _participant(db_session, group.id, "Ja")
-    retired = retire_participant(db_session, group.id, hania.id, AccessContext())
+    retired = retire_participant(
+        db_session, group.id, hania.id, AccessContext(TEST_USER_ID), hania.version
+    )
     assert retired.retired_at is not None
     assert (
-        list_participants(db_session, group.id, AccessContext())[0].display_name == "Ja"
+        list_participants(db_session, group.id, AccessContext(TEST_USER_ID))[
+            0
+        ].display_name
+        == "Ja"
     )
 
     restored = add_participant(
         db_session,
         group.id,
         ParticipantCreate(display_name="  hania "),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
     assert restored.reactivated is True
     assert restored.participant.id == hania.id
@@ -372,7 +417,9 @@ def test_readding_a_retired_name_reactivates_that_row(db_session: Session) -> No
     assert restored.participant.display_name == "Hania"
     assert {
         person.display_name
-        for person in list_participants(db_session, group.id, AccessContext())
+        for person in list_participants(
+            db_session, group.id, AccessContext(TEST_USER_ID)
+        )
     } == {"Hania", "Ja"}
 
 
@@ -399,7 +446,7 @@ def test_reactivation_prefers_the_most_recently_retired_row(
         db_session,
         group.id,
         ParticipantCreate(display_name="Hania"),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
     assert restored.reactivated is True
     assert restored.participant.id == newer.id
@@ -418,16 +465,16 @@ def test_rename_rejects_another_active_name_and_keeps_case_changes(
             db_session,
             group.id,
             hania.id,
-            ParticipantRename(display_name=" gabi "),
-            AccessContext(),
+            ParticipantRename(version=1, display_name=" gabi "),
+            AccessContext(TEST_USER_ID),
         )
 
     renamed = rename_participant(
         db_session,
         group.id,
         hania.id,
-        ParticipantRename(display_name="  Hania   Maria "),
-        AccessContext(),
+        ParticipantRename(version=1, display_name="  Hania   Maria "),
+        AccessContext(TEST_USER_ID),
     )
     assert renamed.display_name == "Hania Maria"
     assert renamed.name_key == "hania maria"
@@ -435,8 +482,8 @@ def test_rename_rejects_another_active_name_and_keeps_case_changes(
         db_session,
         group.id,
         hania.id,
-        ParticipantRename(display_name="hania maria"),
-        AccessContext(),
+        ParticipantRename(version=renamed.version, display_name="hania maria"),
+        AccessContext(TEST_USER_ID),
     )
     assert same_person.id == hania.id
     assert same_person.display_name == "hania maria"
@@ -446,14 +493,19 @@ def test_last_active_participant_cannot_be_retired(db_session: Session) -> None:
     group = _group(db_session)
     only = _participant(db_session, group.id, "Ja")
     with pytest.raises(InvalidData, match=LAST_PARTICIPANT):
-        retire_participant(db_session, group.id, only.id, AccessContext())
+        retire_participant(
+            db_session, group.id, only.id, AccessContext(TEST_USER_ID), only.version
+        )
     assert only.retired_at is None
 
     other = _participant(db_session, group.id, "Gabi")
-    retire_participant(db_session, group.id, only.id, AccessContext())
-    assert only.retired_at is not None
-    visible = list_participants(db_session, group.id, AccessContext())
-    assert [person.id for person in visible] == [other.id]
+    with pytest.raises(InvalidData, match="aktywnym kontem"):
+        retire_participant(
+            db_session, group.id, only.id, AccessContext(TEST_USER_ID), only.version
+        )
+    assert only.retired_at is None
+    visible = list_participants(db_session, group.id, AccessContext(TEST_USER_ID))
+    assert {person.id for person in visible} == {only.id, other.id}
     stored = db_session.get(GroupParticipant, only.id)
     assert stored is not None
 
@@ -475,7 +527,9 @@ def test_expense_payer_name_reuses_or_restores_one_participant(
         payer_name="  hania ",
     )
     assert reused.payer_participant_id == hania.id
-    assert len(list_participants(db_session, group.id, AccessContext())) == 2
+    assert (
+        len(list_participants(db_session, group.id, AccessContext(TEST_USER_ID))) == 2
+    )
 
     created = create_expense(
         db_session,
@@ -487,20 +541,24 @@ def test_expense_payer_name_reuses_or_restores_one_participant(
             category="Transport",
             payer_name="Bartek",
         ),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
     assert created.payer_display_name == "Bartek"
     assert created.payer_participant_id != hania.id
     names = {
         person.display_name
-        for person in list_participants(db_session, group.id, AccessContext())
+        for person in list_participants(
+            db_session, group.id, AccessContext(TEST_USER_ID)
+        )
     }
     assert names == {"Hania", "Ja", "Bartek"}
-    other_people = list_participants(db_session, other.id, AccessContext())
+    other_people = list_participants(db_session, other.id, AccessContext(TEST_USER_ID))
     assert {person.display_name for person in other_people} == {"Ja", "Hania"}
     assert outsider.id in {person.id for person in other_people}
 
-    retire_participant(db_session, group.id, hania.id, AccessContext())
+    retire_participant(
+        db_session, group.id, hania.id, AccessContext(TEST_USER_ID), hania.version
+    )
     restored = create_expense(
         db_session,
         group.id,
@@ -511,7 +569,7 @@ def test_expense_payer_name_reuses_or_restores_one_participant(
             category="Pozostałe",
             payer_name="HANIA",
         ),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
     assert restored.payer_participant_id == hania.id
     assert restored.payer_display_name == "Hania"
@@ -532,11 +590,13 @@ def test_participant_of_another_group_cannot_be_renamed_or_retired(
             db_session,
             trip.id,
             person.id,
-            ParticipantRename(display_name="Inna"),
-            AccessContext(),
+            ParticipantRename(version=1, display_name="Inna"),
+            AccessContext(TEST_USER_ID),
         )
     with pytest.raises(NotFound):
-        retire_participant(db_session, trip.id, person.id, AccessContext())
+        retire_participant(
+            db_session, trip.id, person.id, AccessContext(TEST_USER_ID), person.version
+        )
     assert person.display_name == "Gabi"
     assert person.retired_at is None
 
@@ -580,8 +640,8 @@ def test_special_spaces_and_dotted_i_share_one_active_row(db_session: Session) -
         db_session,
         group.id,
         ipek.id,
-        ParticipantRename(display_name="İPEK"),
-        AccessContext(),
+        ParticipantRename(version=1, display_name="İPEK"),
+        AccessContext(TEST_USER_ID),
     )
     assert renamed.id == ipek.id
     assert renamed.name_key == participant_name_key("İPEK")
@@ -618,7 +678,7 @@ def test_seed_reuses_a_retired_ja(db_session: Session) -> None:
     db_session.flush()
 
     assert seed_default_group(db_session) is True
-    active = list_participants(db_session, group.id, AccessContext())
+    active = list_participants(db_session, group.id, AccessContext(TEST_USER_ID))
     assert [person.id for person in active] == [ja.id]
     assert ja.retired_at is None
     assert seed_default_group(db_session) is False
@@ -632,14 +692,16 @@ def test_rename_onto_a_retired_name_keeps_that_row_retired(db_session: Session) 
     group = _group(db_session)
     gabi = _participant(db_session, group.id, "Gabi")
     hania = _participant(db_session, group.id, "Hania")
-    retire_participant(db_session, group.id, gabi.id, AccessContext())
+    retire_participant(
+        db_session, group.id, gabi.id, AccessContext(TEST_USER_ID), gabi.version
+    )
 
     renamed = rename_participant(
         db_session,
         group.id,
         hania.id,
-        ParticipantRename(display_name=" gabi "),
-        AccessContext(),
+        ParticipantRename(version=1, display_name=" gabi "),
+        AccessContext(TEST_USER_ID),
     )
     assert renamed.id == hania.id
     assert renamed.display_name == "gabi"
@@ -647,7 +709,7 @@ def test_rename_onto_a_retired_name_keeps_that_row_retired(db_session: Session) 
     with pytest.raises(Conflict, match=DUPLICATE_PARTICIPANT):
         _participant(db_session, group.id, "Gabi")
     assert gabi.retired_at is not None
-    visible = list_participants(db_session, group.id, AccessContext())
+    visible = list_participants(db_session, group.id, AccessContext(TEST_USER_ID))
     assert {person.display_name for person in visible} == {"Ja", "gabi"}
     assert renamed.id in {person.id for person in visible}
 
@@ -657,27 +719,32 @@ def test_update_keeps_a_retired_payer_without_reactivating(db_session: Session) 
     hania = _participant(db_session, group.id, "Hania")
     _participant(db_session, group.id, "Ja")
     expense = _expense(db_session, group.id, hania.id, title="Sok")
-    retire_participant(db_session, group.id, hania.id, AccessContext())
+    retire_participant(
+        db_session, group.id, hania.id, AccessContext(TEST_USER_ID), hania.version
+    )
 
     updated = update_expense(
         db_session,
         group.id,
         expense.id,
-        ExpenseWrite(
+        ExpenseUpdate(
+            version=1,
             title="Sok poprawiony",
             total_minor=500,
             purchase_date=date.today(),
             category="Zakupy spożywcze",
             payer_participant_id=hania.id,
         ),
-        AccessContext(),
+        AccessContext(TEST_USER_ID),
     )
     assert updated.payer_participant_id == hania.id
     assert updated.payer_display_name == "Hania"
     assert hania.retired_at is not None
     assert [
         person.display_name
-        for person in list_participants(db_session, group.id, AccessContext())
+        for person in list_participants(
+            db_session, group.id, AccessContext(TEST_USER_ID)
+        )
     ] == ["Ja"]
 
     with pytest.raises(InvalidData, match=RETIRED_PAYER_ON_UPDATE):
@@ -685,14 +752,15 @@ def test_update_keeps_a_retired_payer_without_reactivating(db_session: Session) 
             db_session,
             group.id,
             expense.id,
-            ExpenseWrite(
+            ExpenseUpdate(
+                version=updated.version,
                 title="Sok poprawiony",
                 total_minor=500,
                 purchase_date=date.today(),
                 category="Zakupy spożywcze",
                 payer_name="Hania",
             ),
-            AccessContext(),
+            AccessContext(TEST_USER_ID),
         )
     assert hania.retired_at is not None
     names = {

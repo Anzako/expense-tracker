@@ -108,4 +108,4 @@ def test_expense_payer_is_an_id_or_a_new_name() -> None:
     with pytest.raises(ValidationError):
         ExpenseWrite(**expense_payload(payer_name="Gabi"))
     with pytest.raises(ValidationError):
-        ParticipantRename(display_name="   ")
+        ParticipantRename(version=1, display_name="   ")

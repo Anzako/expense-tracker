@@ -27,6 +27,7 @@ export type Participant = {
   display_name: string;
   created_at: string;
   retired_at: string | null;
+  version: number;
 };
 
 export type ExpenseParticipant = {
@@ -36,6 +37,8 @@ export type ExpenseParticipant = {
 };
 
 export type ExpenseRecord = {
+  can_edit: boolean;
+  paid_by_me: boolean;
   split_mode: "equal";
   participants: ExpenseParticipant[];
   equal_shares: { participant_id: string; amount_minor: number }[];
@@ -95,16 +98,23 @@ async function errorMessage(response: Response): Promise<string> {
   return "Serwer odrzucił żądanie.";
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export const SESSION_EXPIRED = "expense-session-expired";
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
     headers: {
       Accept: "application/json",
+      ...(init?.method && init.method !== "GET"
+        ? { "X-CSRF-Protection": "1" }
+        : {}),
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...init?.headers,
     },
   });
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/api/auth/"))
+      window.dispatchEvent(new Event(SESSION_EXPIRED));
     throw new ApiError(response.status, await errorMessage(response));
   }
   if (response.status === 204) return undefined as T;
@@ -150,19 +160,21 @@ export function renameParticipant(
   groupId: string,
   participantId: string,
   displayName: string,
+  version: number,
 ): Promise<Participant> {
   return request(`/api/groups/${groupId}/participants/${participantId}`, {
     method: "PATCH",
-    body: JSON.stringify({ display_name: displayName }),
+    body: JSON.stringify({ display_name: displayName, version }),
   });
 }
 
 export function retireParticipant(
   groupId: string,
   participantId: string,
+  version: number,
 ): Promise<Participant> {
   return request(
-    `/api/groups/${groupId}/participants/${participantId}/retire`,
+    `/api/groups/${groupId}/participants/${participantId}/retire?version=${version}`,
     {
       method: "POST",
     },
@@ -190,7 +202,7 @@ export function createExpense(
 export function updateExpense(
   groupId: string,
   expenseId: string,
-  payload: ExpenseInput,
+  payload: ExpenseInput & { version: number },
 ): Promise<ExpenseRecord> {
   return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
     method: "PUT",
@@ -198,11 +210,15 @@ export function updateExpense(
   });
 }
 
-export function deleteExpense(
+export function voidExpense(
   groupId: string,
   expenseId: string,
+  version: number,
 ): Promise<void> {
-  return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
-    method: "DELETE",
-  });
+  return request(
+    `/api/groups/${groupId}/expenses/${expenseId}?version=${version}`,
+    {
+      method: "DELETE",
+    },
+  );
 }

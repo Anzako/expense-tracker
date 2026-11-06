@@ -1,6 +1,6 @@
 # Expense Tracker — backend
 
-Backend wspólnych wydatków: FastAPI, SQLAlchemy i PostgreSQL. Działają `/health`, kilka grup (dom, osobiste, wyjazd, inne) z opcjonalnym budżetem miesięcznym w groszach, uczestnicy i proste wydatki. Kont nie ma — patrz ryzyko w sekcji o telefonie.
+Backend wspólnych wydatków: FastAPI, SQLAlchemy i PostgreSQL. Działają `/health`, kilka grup (dom, osobiste, wyjazd, inne) z opcjonalnym budżetem miesięcznym w groszach, uczestnicy i proste wydatki. Dostęp do grupy wymaga zalogowania i aktywnego członkostwa.
 
 ## Pierwsze uruchomienie na nowym komputerze
 
@@ -103,16 +103,15 @@ uv run --locked --python 3.14 alembic check
 
 Na nowym komputerze **nie wykonuj `alembic init` ani `alembic revision --autogenerate`**. Używaj istniejących migracji; nowe generuje się dopiero przy zmianach modeli i przegląda przed zastosowaniem.
 
-### 7. Grupa startowa, potem API
+### 7. API i konta
 
-Z katalogu `backend` (jesteś w nim po kroku 5). Najpierw bootstrap, dopiero potem uvicorn. Uvicorn zajmuje to okno aż do `Ctrl+C`, więc nic wpisanego pod nim w tym samym oknie się nie wykona.
+Uruchom API z katalogu backend. Do pracy przez HTTP na tym samym komputerze ustaw SESSION_COOKIE_SECURE=false w lokalnym pliku .env. Domyślnie aplikacja wymaga HTTPS.
 
 ```powershell
-uv run --locked --python 3.14 python -m expense_tracker.bootstrap
-uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
-Bootstrap jest idempotentny. Na pustej bazie dopisuje grupę „Nasze gospodarstwo” i uczestnika „Ja”. Po migracji starego `households` bez aktywnych uczestników dopisuje tylko „Ja” i nie zmienia nazwy grupy. Komunikat, gdy coś dopisał: `Dopisano brakującą grupę albo uczestnika „Ja”.` Gdy grupa i aktywny uczestnik już są: `Grupa i aktywny uczestnik już są — nic nie zmieniono.` Start API sam niczego nie dopisuje.
+Po rejestracji i zalogowaniu utwórz grupę w aplikacji. Nowe konto staje się właścicielem swojej nowej grupy.
 
 Oczekiwany komunikat uvicorn: `Application startup complete.` Połączenie z bazą jest sprawdzane przy starcie, więc wcześniej `pg_isready` z kroku 4 musi zwrócić `accepting connections`.
 
@@ -122,27 +121,21 @@ Oczekiwany komunikat uvicorn: `Application startup complete.` Połączenie z baz
 
 `/health` sprawdza samo API i nie odpytuje bazy przy każdym żądaniu. Gdy PostgreSQL przestanie działać już po starcie procesu, `/health` nadal zwraca `{"status":"ok"}`. Żądania `/api` wtedy się nie udają. Zatrzymanie API: `Ctrl+C`.
 
-## Uruchomienie i dostęp z telefonu
+### Sesje i wcześniejsze grupy
 
-Telefon i komputer są w tej samej sieci Wi-Fi. Publicznego hostingu nie ma. Konta są odłożone: [PRODUCT_SPEC.md](../PRODUCT_SPEC.md) przewiduje je wcześniej, a ten etap jest do testów jednej osoby w domu. Funkcje usług dostają identyfikator grupy i `AccessContext`. Sprawdzenie członkostwa ma trafić do `require_group`, gdy pojawi się zalogowany użytkownik. Dziś każdy w sieci lokalnej, kto zna adres, może czytać i zapisywać wydatki. Nie trzymaj tu danych, których nie powinny widzieć inne urządzenia w domu.
+Rejestracja przyjmuje e-mail, nazwę wyświetlaną i hasło o długości 15–128 znaków. Adres e-mail jest porównywany bez rozróżniania wielkości liter. Nazwa wyświetlana może się powtarzać. Logowanie zapisuje sesję w ciasteczku HttpOnly, domyślnie na 24 godziny, a wylogowanie ją odwołuje. Każdy zapis przez API wymaga nagłówka X-CSRF-Protection o wartości 1 i dozwolonego źródła, jeśli klient wysyła Origin. AUTH_ALLOWED_ORIGINS przyjmuje listę JSON dokładnych adresów.
 
-Zostaw działające PostgreSQL, migracje, `bootstrap` i uvicorn z kroku 7. To okno jest w katalogu `backend`. API słucha tylko lokalnie, a telefon rozmawia z Vite.
+Przed migracją wykonaj kopię bazy. Po migracji istniejące grupy czekają na jawne przypisanie właściciela. Zarejestruj konto, ustal UUID grupy zapytaniem `SELECT id, name FROM groups;` i uruchom z katalogu backend:
 
-Otwórz drugie okno PowerShell. Najpierw przejdź do katalogu repozytorium (tam jest `compose.yaml` i plik o nazwie `.README.md`), a potem:
+~~~powershell
+uv run --locked python -m expense_tracker.claim_group UUID_GRUPY adres@example.org
+~~~
 
-```powershell
-Set-Location frontend
-npm ci
-npm run dev:lan
-```
+Przypisanie tworzy osobny rekord uczestnika dla właściciela i zachowuje dotychczasowych uczestników oraz wydatki. Właściciel może edytować i anulować wydatki historyczne. Uczestnika powiązanego z aktywnym kontem nie można wycofać.
 
-`npm run dev:lan` binduje Vite do `0.0.0.0:5173` i przekazuje `/api` do `127.0.0.1:8000`. Gdy Windows zapyta o zaporę, zezwól na sieć prywatną.
+Edycja grupy, uczestnika i wydatku przyjmuje `version` w treści żądania. Wycofanie uczestnika i anulowanie wydatku przyjmują `?version=N`. Nieaktualna wersja zwraca 409. Anulowany wydatek znika z bieżącej listy i pozostaje dostępny po identyfikatorze wraz z udziałami. Migracja blokuje cofnięcie schematu z anulowanymi wydatkami, aby nie przywrócić ich do bieżących zestawień.
 
-```powershell
-ipconfig
-```
-
-Weź `Adres IPv4` karty Wi-Fi i na telefonie otwórz `http://<ten-adres>:5173`. `127.0.0.1` na telefonie nie wskazuje komputera.
+Logowanie z telefonu wymaga HTTPS z zaufanym certyfikatem. Lokalny wyjątek HTTP działa tylko przy połączeniu z tego samego komputera.
 
 ### 8. Testy i jakość kodu
 
@@ -167,8 +160,7 @@ docker compose exec db pg_isready -U expense_tracker -d expense_tracker
 Set-Location backend
 uv sync --locked --python 3.14
 uv run --locked --python 3.14 alembic upgrade head
-uv run --locked --python 3.14 python -m expense_tracker.bootstrap
-uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000
+uv run --locked --python 3.14 uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
 `pg_isready` ma wypisać `accepting connections`. Uvicorn zostaje na pierwszym planie.
@@ -177,7 +169,7 @@ Drugie okno: przejdź do katalogu repozytorium (plik `.README.md` leży obok `co
 
 ```powershell
 Set-Location frontend
-npm run dev:lan
+npm run dev
 ```
 
 Przed zmianą struktury bazy zatrzymaj działające API. Gdy baza dopiero się inicjalizuje, powtórz `pg_isready` zanim wykonasz migrację.
