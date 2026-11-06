@@ -27,6 +27,7 @@ import {
   useGroupSwipe,
 } from "./GroupControls";
 import type { GroupDraft } from "./GroupControls";
+import BalancesPanel from "./BalancesPanel";
 import {
   SELECTED_GROUP_STORAGE_KEY,
   budgetRemainingMinor,
@@ -771,7 +772,7 @@ function PeoplePanel({
   );
 }
 
-type AppPage = "overview" | "expenses" | "people" | "settings";
+type AppPage = "overview" | "expenses" | "people" | "balances" | "settings";
 
 export default function App() {
   const [groups, setGroups] = useState<Group[]>([]);
@@ -1120,6 +1121,13 @@ export default function App() {
             <Icon name="people" />
             Osoby
           </button>
+          <button
+            className={page === "balances" ? "active" : ""}
+            onClick={() => navigate("balances")}
+          >
+            <Icon name="wallet" />
+            Rozliczenia
+          </button>
         </nav>
         <div className="sidebar-note">
           <Icon name="leaf" size={26} />
@@ -1145,7 +1153,9 @@ export default function App() {
                   ? "Wydatki"
                   : page === "people"
                     ? "Osoby"
-                    : "Ustawienia"}
+                    : page === "balances"
+                      ? "Rozliczenia"
+                      : "Ustawienia"}
             </strong>
           </div>
           <span className="demo-pill">
@@ -1174,14 +1184,18 @@ export default function App() {
                     ? "Każdy wydatek ma swoje miejsce."
                     : page === "people"
                       ? "Kto jest w tej grupie."
-                      : "Ustawienia tej grupy."}
+                      : page === "balances"
+                        ? "Rozliczenia grupy"
+                        : "Ustawienia tej grupy."}
               </h1>
               <p>
                 {page === "people"
                   ? "Dodaj, zmień nazwę albo wycofaj osobę."
                   : page === "settings"
                     ? "Zmień nazwę, rodzaj albo budżet miesięczny."
-                    : "Wasze wydatki, jeden przejrzysty widok."}
+                    : page === "balances"
+                      ? "Saldo ze wszystkich zatwierdzonych wydatków grupy."
+                      : "Wasze wydatki, jeden przejrzysty widok."}
               </p>
             </div>
             {group && (
@@ -1231,7 +1245,13 @@ export default function App() {
           {page === "settings" && group && (
             <GroupSettings group={group} onSave={saveGroup} />
           )}
-          {group && page !== "people" && page !== "settings" && (
+          {page === "balances" && group && (
+            <BalancesPanel
+              key={group.id + ":" + reloadToken}
+              groupId={group.id}
+            />
+          )}
+          {group && (page === "overview" || page === "expenses") && (
             <>
               <div className="period-bar">
                 <div>

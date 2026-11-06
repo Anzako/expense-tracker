@@ -297,6 +297,8 @@ Przykład: Ty płacisz 100 zł, koszty dzielicie po 50 zł z Gabi. Twoje saldo t
 
 Propozycje uproszczonych przelewów wyliczamy z aktualnych sald. Nie zapisujemy ich jako rzeczywistych spłat i nie obiecujemy matematycznie minimalnej liczby przelewów bez wybranego algorytmu.
 
+Bieżący widok korzysta z GET /api/groups/{group_id}/balances po sprawdzeniu członkostwa. Zapytanie sumuje płatności i odejmuje zapisane udziały równych podziałów w jednym odczycie. Pokazuje aktywne osoby także przy zerowym saldzie, a wycofane osoby tylko przy niezerowym. Algorytm łączy dłużników i wierzycieli w kolejności utworzenia uczestnika, z identyfikatorem jako rozstrzygnięciem remisu. API zwraca kwoty w groszach jako ciągi cyfr z ewentualnym znakiem minus, by przeglądarka mogła odczytać je dokładnie jako BigInt.
+
 ## 10. Potwierdzanie, historia i równoczesna edycja
 
 ### Proponowana transakcja potwierdzenia

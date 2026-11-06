@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, get_access_context
 from expense_tracker.auth_dependencies import protect_mutation
+from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
@@ -13,6 +14,7 @@ from expense_tracker.schemas import (
     ExpenseRead,
     ExpenseUpdate,
     ExpenseWrite,
+    GroupBalances,
     GroupCreate,
     GroupRead,
     GroupUpdate,
@@ -168,6 +170,15 @@ def post_retire_participant(
     )
     commit_session(session)
     return participant
+
+
+@router.get("/groups/{group_id}/balances", response_model=GroupBalances)
+def get_balances(
+    group_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> GroupBalances:
+    return _call(lambda: get_group_balances(session, group_id, access))
 
 
 @router.get("/groups/{group_id}/expenses", response_model=list[ExpenseRead])

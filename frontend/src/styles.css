@@ -1757,6 +1757,56 @@ main :is(input, textarea, select) {
   padding-left: 20px;
 }
 
+.balances-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.balances-card {
+  min-width: 0;
+  padding: 20px;
+}
+
+.balances-card ul {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.balances-card li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.balances-card small {
+  display: block;
+}
+
+.balance-value {
+  text-align: right;
+}
+
+.balance-value[data-sign="plus"] {
+  color: var(--green);
+}
+
+.balance-value[data-sign="minus"] {
+  color: #a33c2d;
+}
+
+@media (max-width: 700px) {
+  nav {
+    flex-wrap: wrap;
+  }
+}
+
 .auth-card {
   width: min(100% - 32px, 460px);
   margin: 36px auto;

@@ -122,6 +122,8 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 
 ## 10. Salda, uproszczone rozliczenia i spłaty
 
+Zakładka „Rozliczenia” pokazuje saldo każdej aktywnej osoby oraz wycofane osoby z niezerowym saldem. Podstawą są wszystkie zatwierdzone wydatki wybranej grupy, niezależnie od miesiąca. Lista „Kto komu ile” podaje proponowane kwoty wyrównania sald. Rejestrowanie wykonanych spłat pozostaje kolejnym etapem.
+
 - Pierwsza wersja obsługuje wyłącznie PLN.
 - Koszt przypisany osobie i kwota faktycznie przez nią zapłacona są odrębne i wpływają na saldo.
 - Aplikacja dopuszcza uproszczenie przelewów między uczestnikami grupy z zachowaniem ich sald netto.

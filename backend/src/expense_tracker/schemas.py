@@ -9,6 +9,7 @@ from pydantic import (
     Field,
     SecretStr,
     StrictInt,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -200,3 +201,29 @@ class UserResponse(BaseModel):
 class SessionResponse(BaseModel):
     user: UserResponse
     expires_at: datetime
+
+
+class ParticipantBalance(BaseModel):
+    participant_id: UUID
+    display_name: str
+    retired: bool
+    balance_minor: int
+
+    @field_serializer("balance_minor", return_type=str)
+    def serialize_balance(self, value: int) -> str:
+        return str(value)
+
+
+class SuggestedTransfer(BaseModel):
+    from_participant_id: UUID
+    to_participant_id: UUID
+    amount_minor: int
+
+    @field_serializer("amount_minor", return_type=str)
+    def serialize_amount(self, value: int) -> str:
+        return str(value)
+
+
+class GroupBalances(BaseModel):
+    balances: list[ParticipantBalance]
+    transfers: list[SuggestedTransfer]

@@ -67,6 +67,27 @@ export type ExpenseInput = {
   participant_ids?: string[];
 };
 
+export type GroupBalances = {
+  balances: {
+    participant_id: string;
+    display_name: string;
+    retired: boolean;
+    balance_minor: string;
+  }[];
+  transfers: {
+    from_participant_id: string;
+    to_participant_id: string;
+    amount_minor: string;
+  }[];
+};
+
+export function getGroupBalances(
+  groupId: string,
+  signal: AbortSignal,
+): Promise<GroupBalances> {
+  return request("/api/groups/" + groupId + "/balances", { signal });
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
