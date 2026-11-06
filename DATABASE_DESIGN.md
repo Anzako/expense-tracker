@@ -165,12 +165,17 @@ Płatnik musi być uczestnikiem tej samej grupy: FK `(group_id, payer_participan
 PK `(expense_id, participant_id)`, `group_id`, `allocation_order`, opcjonalne `name_snapshot`.
 
 - FK `(group_id, expense_id)` do wydatku, `(group_id, participant_id)` do uczestnika.
-- `UNIQUE (expense_id, allocation_order)` — utrwalony porządek do rozdziału groszy; wybór konkretnej polityki wymaga decyzji.
+- `UNIQUE (expense_id, allocation_order)` — porządek od zera, zgodny z listą identyfikatorów w żądaniu. Przy pominięciu listy podczas tworzenia używamy aktywnych uczestników w kolejności `created_at, id`. Aktualizacja bez listy zachowuje poprzednią kolejność.
 - Lista jest kopiowana przy tworzeniu, nie wyliczana ponownie z aktualnego członkostwa przy odczycie.
 - `name_snapshot` może zachować nazwę z momentu potwierdzenia. Zmiana nazwy nie zmienia tożsamości osoby ani należności.
 - Przy ręcznym wydatku `equal` finalny podział jest wyliczany z tej listy i sumy oraz utrwalany w `equal_shares`. Przy paragonie `items` podstawą są udziały pozycji i rabatów.
 
 ### `equal_shares` — wynik podziału prostego wydatku
+
+PR 5 utrwala równy podział ręcznych wydatków. Dla `n` osób każda otrzymuje `total_minor // n` groszy. Pierwsze `total_minor % n` osób według `allocation_order` otrzymuje po dodatkowym groszu. Udział może wynosić zero, a suma udziałów równa się sumie wydatku. Płatnik jest wybierany niezależnie. Utrwalony uczestnik pozostaje w historii po wycofaniu z grupy. Można go zachować przy edycji tego wydatku, a nowe osoby do podziału muszą być aktywne.
+
+Migracja `b5e1a8d439c2` zapisuje dotychczasowe wydatki z całą kwotą przypisaną ich płatnikowi. Poprzednia wersja nie zapisywała składu podziału. Cofnięcie migracji pozostawia wydatki i usuwa zapis podziałów, dlatego przed cofnięciem trzeba wykonać kopię bazy.
+
 
 PK/FK `(expense_id, participant_id)` do `expense_participants`, `amount_minor >= 0`.
 

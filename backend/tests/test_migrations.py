@@ -375,3 +375,51 @@ def test_budget_migration_keeps_groups_and_widens_kind(
             text("UPDATE groups SET kind = 'personal' WHERE id = :id"),
             {"id": group_id},
         )
+
+
+def test_equal_split_backfills_existing_expense(migration_engine: Engine) -> None:
+    config = alembic_config()
+    command.upgrade(config, "c1d8e4a7b903")
+    group_id, payer_id, expense_id = uuid4(), uuid4(), uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name) VALUES (:id, 'Dom')"), {"id": group_id}
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_participants (id, group_id, display_name, name_key)
+                VALUES (:payer, :group, 'Ja', 'ja'), (:other, :group, 'Ala', 'ala')
+            """),
+            {"payer": payer_id, "group": group_id, "other": uuid4()},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO expenses (id, group_id, payer_participant_id, category_id,
+                                      title, purchase_date, total_minor)
+                SELECT :id, :group, :payer, id, 'Zakupy', CURRENT_DATE, 101
+                FROM categories WHERE name = 'Pozostałe'
+            """),
+            {"id": expense_id, "group": group_id, "payer": payer_id},
+        )
+    command.upgrade(config, "head")
+    with migration_engine.connect() as connection:
+        row = connection.execute(
+            text("""
+                SELECT e.split_mode, p.participant_id, p.allocation_order, s.amount_minor
+                FROM expenses e
+                JOIN expense_participants p ON p.expense_id = e.id
+                JOIN equal_shares s USING (expense_id, participant_id)
+                WHERE e.id = :id
+            """),
+            {"id": expense_id},
+        ).one()
+        assert tuple(row) == ("equal", payer_id, 0, 101)
+    command.downgrade(config, "c1d8e4a7b903")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT total_minor FROM expenses WHERE id = :id"),
+                {"id": expense_id},
+            ).scalar_one()
+            == 101
+        )

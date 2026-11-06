@@ -99,6 +99,15 @@ class ExpenseWrite(BaseModel):
     category: str = Field(min_length=1, max_length=100)
     payer_participant_id: UUID | None = None
     payer_name: str | None = Field(default=None, min_length=1, max_length=100)
+    split_mode: Literal["equal"] = "equal"
+    participant_ids: list[UUID] | None = Field(default=None, min_length=1)
+
+    @field_validator("participant_ids")
+    @classmethod
+    def distinct_participants(cls, value: list[UUID] | None) -> list[UUID] | None:
+        if value is not None and len(set(value)) != len(value):
+            raise ValueError("Każda osoba może wystąpić tylko raz.")
+        return value
 
     @field_validator("title")
     @classmethod
@@ -116,7 +125,26 @@ class ExpenseWrite(BaseModel):
         return self
 
 
+class ExpenseParticipantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    participant_id: UUID
+    allocation_order: int
+    name_snapshot: str | None
+
+
+class EqualShareRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    participant_id: UUID
+    amount_minor: int
+
+
 class ExpenseRead(BaseModel):
+    split_mode: Literal["equal"]
+    participants: list[ExpenseParticipantRead]
+    equal_shares: list[EqualShareRead]
+
     id: UUID
     group_id: UUID
     title: str

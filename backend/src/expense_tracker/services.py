@@ -2,17 +2,26 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from expense_tracker.access import AccessContext, require_group
 from expense_tracker.errors import Conflict, InvalidData, NotFound
-from expense_tracker.models import Category, Expense, Group, GroupParticipant
+from expense_tracker.models import (
+    Category,
+    EqualShare,
+    Expense,
+    ExpenseParticipant,
+    Group,
+    GroupParticipant,
+)
 from expense_tracker.names import normalise_display_name, participant_name_key
 from expense_tracker.schemas import (
     BUDGET_OUT_OF_RANGE,
     MAX_MINOR,
+    EqualShareRead,
+    ExpenseParticipantRead,
     ExpenseRead,
     ExpenseWrite,
     GroupCreate,
@@ -216,7 +225,7 @@ def list_expenses(
     statement = (
         select(Expense)
         .where(Expense.group_id == group_id)
-        .options(joinedload(Expense.category), joinedload(Expense.payer))
+        .options(*EXPENSE_READ_OPTIONS)
         .order_by(Expense.purchase_date.desc(), Expense.id.desc())
     )
     if month is not None:
@@ -235,7 +244,7 @@ def create_expense(
     data: ExpenseWrite,
     access: AccessContext,
 ) -> ExpenseRead:
-    require_group(session, group_id, access)
+    _lock_expense_group(session, group_id, access)
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
     payer = _resolve_payer(session, group_id, data, expense=None)
@@ -250,8 +259,9 @@ def create_expense(
     )
     session.add(expense)
     session.flush()
-    session.refresh(expense)
-    return _expense_read(expense)
+    members = _split_members(session, group_id, data.participant_ids)
+    _save_split(session, expense, members)
+    return get_expense(session, group_id, expense.id, access)
 
 
 def update_expense(
@@ -261,8 +271,9 @@ def update_expense(
     data: ExpenseWrite,
     access: AccessContext,
 ) -> ExpenseRead:
-    require_group(session, group_id, access)
+    _lock_expense_group(session, group_id, access)
     expense = _expense_in_group(session, group_id, expense_id)
+    members = _split_members(session, group_id, data.participant_ids, expense.id)
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
     payer = _resolve_payer(session, group_id, data, expense=expense)
@@ -276,7 +287,17 @@ def update_expense(
     expense.version += 1
     expense.updated_at = datetime.now(UTC)
     session.flush()
-    return _expense_read(expense)
+    _save_split(session, expense, members)
+    return get_expense(session, group_id, expense_id, access)
+
+
+def get_expense(
+    session: Session, group_id: UUID, expense_id: UUID, access: AccessContext
+) -> ExpenseRead:
+    require_group(session, group_id, access)
+    return _expense_read(
+        _expense_in_group(session, group_id, expense_id, with_split=True)
+    )
 
 
 def delete_expense(
@@ -285,7 +306,7 @@ def delete_expense(
     expense_id: UUID,
     access: AccessContext,
 ) -> None:
-    require_group(session, group_id, access)
+    _lock_expense_group(session, group_id, access)
     expense = _expense_in_group(session, group_id, expense_id)
     session.delete(expense)
     session.flush()
@@ -528,12 +549,24 @@ def _month_bounds(month: str) -> tuple[date, date]:
     return start, end
 
 
-def _expense_in_group(session: Session, group_id: UUID, expense_id: UUID) -> Expense:
-    expense = session.scalar(
-        select(Expense)
-        .where(Expense.id == expense_id, Expense.group_id == group_id)
-        .options(joinedload(Expense.category), joinedload(Expense.payer))
+EXPENSE_READ_OPTIONS = (
+    joinedload(Expense.category),
+    joinedload(Expense.payer),
+    joinedload(Expense.participants).joinedload(ExpenseParticipant.share),
+)
+
+
+def _expense_in_group(
+    session: Session, group_id: UUID, expense_id: UUID, *, with_split: bool = False
+) -> Expense:
+    statement = select(Expense).where(
+        Expense.id == expense_id, Expense.group_id == group_id
     )
+    if with_split:
+        statement = statement.options(*EXPENSE_READ_OPTIONS).execution_options(
+            populate_existing=True
+        )
+    expense = session.scalars(statement).unique().one_or_none()
     if expense is None:
         raise NotFound("Nie znaleziono wydatku.")
     return expense
@@ -541,6 +574,15 @@ def _expense_in_group(session: Session, group_id: UUID, expense_id: UUID) -> Exp
 
 def _expense_read(expense: Expense) -> ExpenseRead:
     return ExpenseRead(
+        split_mode=expense.split_mode,
+        participants=[
+            ExpenseParticipantRead.model_validate(member)
+            for member in expense.participants
+        ],
+        equal_shares=[
+            EqualShareRead.model_validate(member.share)
+            for member in expense.participants
+        ],
         id=expense.id,
         group_id=expense.group_id,
         title=expense.title,
@@ -553,4 +595,89 @@ def _expense_read(expense: Expense) -> ExpenseRead:
         version=expense.version,
         created_at=expense.created_at,
         updated_at=expense.updated_at,
+    )
+
+
+def _lock_expense_group(
+    session: Session, group_id: UUID, access: AccessContext
+) -> None:
+    require_group(session, group_id, access)
+    # Serialize expense writes and participant retirement within the same group.
+    session.execute(select(Group.id).where(Group.id == group_id).with_for_update())
+
+
+def equal_amounts(total_minor: int, count: int) -> list[int]:
+    if count < 1:
+        raise ValueError("Podział wymaga co najmniej jednej osoby.")
+    base, remainder = divmod(total_minor, count)
+    return [base + (index < remainder) for index in range(count)]
+
+
+def _split_members(
+    session: Session,
+    group_id: UUID,
+    requested: list[UUID] | None,
+    expense_id: UUID | None = None,
+) -> list[tuple[UUID, str | None]]:
+    previous = {}
+    if expense_id is not None:
+        previous = dict(
+            session.execute(
+                select(
+                    ExpenseParticipant.participant_id, ExpenseParticipant.name_snapshot
+                )
+                .where(ExpenseParticipant.expense_id == expense_id)
+                .order_by(ExpenseParticipant.allocation_order)
+            ).all()
+        )
+        if requested is None:
+            return list(previous.items())
+
+    active = dict(
+        session.execute(
+            select(GroupParticipant.id, GroupParticipant.display_name)
+            .where(
+                GroupParticipant.group_id == group_id,
+                GroupParticipant.retired_at.is_(None),
+            )
+            .order_by(GroupParticipant.created_at, GroupParticipant.id)
+        ).all()
+    )
+    if requested is None:
+        requested = list(active)
+    if not requested or any(
+        person not in active and person not in previous for person in requested
+    ):
+        raise InvalidData(
+            "Wybierz co najmniej jednego uczestnika tej grupy. Nie można dodać wycofanej osoby."
+        )
+    return [(person, previous.get(person, active.get(person))) for person in requested]
+
+
+def _save_split(
+    session: Session, expense: Expense, members: list[tuple[UUID, str | None]]
+) -> None:
+    amounts = equal_amounts(expense.total_minor, len(members))
+    session.execute(
+        delete(ExpenseParticipant).where(ExpenseParticipant.expense_id == expense.id)
+    )
+    session.execute(
+        insert(ExpenseParticipant),
+        [
+            {
+                "expense_id": expense.id,
+                "group_id": expense.group_id,
+                "participant_id": person,
+                "allocation_order": index,
+                "name_snapshot": name,
+            }
+            for index, (person, name) in enumerate(members)
+        ],
+    )
+    session.execute(
+        insert(EqualShare),
+        [
+            {"expense_id": expense.id, "participant_id": person, "amount_minor": amount}
+            for (person, _), amount in zip(members, amounts, strict=True)
+        ],
     )

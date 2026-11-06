@@ -1730,3 +1730,29 @@ main :is(input, textarea, select) {
     }
   }
 }
+
+.expense-split {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.expense-split legend {
+  font-weight: 700;
+}
+.expense-split label {
+  flex-direction: row;
+  align-items: center;
+  margin: 8px 0;
+}
+.expense-split input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--green);
+}
+.split-preview {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.split-preview ol {
+  padding-left: 20px;
+}

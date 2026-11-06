@@ -29,7 +29,16 @@ export type Participant = {
   retired_at: string | null;
 };
 
+export type ExpenseParticipant = {
+  participant_id: string;
+  allocation_order: number;
+  name_snapshot: string | null;
+};
+
 export type ExpenseRecord = {
+  split_mode: "equal";
+  participants: ExpenseParticipant[];
+  equal_shares: { participant_id: string; amount_minor: number }[];
   id: string;
   group_id: string;
   title: string;
@@ -51,6 +60,8 @@ export type ExpenseInput = {
   category: string;
   payer_participant_id?: string;
   payer_name?: string;
+  split_mode?: "equal";
+  participant_ids?: string[];
 };
 
 export class ApiError extends Error {

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatMoney, minorToInput, parseAmount } from "./money.ts";
+import {
+  equalAmounts,
+  formatMoney,
+  minorToInput,
+  parseAmount,
+} from "./money.ts";
 
 test("parses decimal amounts exactly into integer minor units", () => {
   assert.equal(parseAmount("0,01"), 1);
@@ -45,4 +50,17 @@ test("formats integer amounts without decimal money calculations", () => {
   assert.equal(formatMoney(12345), "123,45 zł");
   assert.equal(formatMoney(-30), "−0,30 zł");
   assert.throws(() => formatMoney(1.5));
+});
+
+test("equal shares allocate extra grosze in order and preserve the total", () => {
+  assert.deepEqual(equalAmounts(100, 3), [34, 33, 33]);
+  assert.deepEqual(equalAmounts(2, 4), [1, 1, 0, 0]);
+  assert.deepEqual(equalAmounts(30, 3), [10, 10, 10]);
+  const total = 99_999_999_999;
+  const shares = equalAmounts(total, 2);
+  assert.deepEqual(shares, [50_000_000_000, 49_999_999_999]);
+  assert.equal(
+    shares.reduce((sum, share) => sum + share, 0),
+    total,
+  );
 });

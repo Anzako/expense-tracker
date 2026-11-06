@@ -23,6 +23,7 @@ from expense_tracker.services import (
     create_expense,
     create_group,
     delete_expense,
+    get_expense,
     list_expenses,
     list_groups,
     list_participants,
@@ -176,6 +177,16 @@ def post_expense(
     expense = _call(lambda: create_expense(session, group_id, payload, access))
     commit_session(session)
     return expense
+
+
+@router.get("/groups/{group_id}/expenses/{expense_id}", response_model=ExpenseRead)
+def get_one_expense(
+    group_id: UUID,
+    expense_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> ExpenseRead:
+    return _call(lambda: get_expense(session, group_id, expense_id, access))
 
 
 @router.put("/groups/{group_id}/expenses/{expense_id}", response_model=ExpenseRead)

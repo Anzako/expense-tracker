@@ -14,7 +14,12 @@ import {
   updateExpense,
   updateGroup,
 } from "./api";
-import type { ExpenseInput, Group, Participant } from "./api";
+import type {
+  ExpenseInput,
+  ExpenseParticipant,
+  Group,
+  Participant,
+} from "./api";
 import {
   GroupSettings,
   GroupSwitcher,
@@ -30,7 +35,7 @@ import {
   groupKindLabel,
   selectedGroupId,
 } from "./groups";
-import { formatMoney, minorToInput, parseAmount } from "./money";
+import { equalAmounts, formatMoney, minorToInput, parseAmount } from "./money";
 import {
   activeNameTaken,
   choosePayer,
@@ -55,6 +60,7 @@ type Expense = {
   date: string;
   payer: string;
   payerId: string;
+  participants: ExpenseParticipant[];
 };
 function formatLocalDate(day: Date): string {
   return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
@@ -220,6 +226,35 @@ function ExpenseForm({
   );
   const [payerId, setPayerId] = useState<string | null>(payerField.payerId);
   const [payerQuery, setPayerQuery] = useState(payerField.query);
+  const [amountInput, setAmountInput] = useState(
+    initial ? minorToInput(initial.amount) : "",
+  );
+  const [chosen, setChosen] = useState<string[] | null>(
+    initial?.participants.map((person) => person.participant_id) ?? null,
+  );
+  const people = participants.map((person) => ({
+    id: person.id,
+    name: person.display_name,
+  }));
+  for (const saved of initial?.participants ?? []) {
+    if (!people.some((person) => person.id === saved.participant_id)) {
+      people.push({
+        id: saved.participant_id,
+        name: (saved.name_snapshot ?? "Uczestnik") + " (osoba wycofana)",
+      });
+    }
+  }
+  const names = new Map(people.map((person) => [person.id, person.name]));
+  const selected =
+    chosen?.filter((id) => names.has(id)) ?? people.map((person) => person.id);
+  let shares: number[] = [];
+  if (selected.length > 0) {
+    try {
+      shares = equalAmounts(parseAmount(amountInput), selected.length);
+    } catch {
+      // The amount may be incomplete while the user is typing.
+    }
+  }
   const pinnedId = payerField.payerId;
   const pinnedLabel = payerField.query;
   useEffect(() => {
@@ -335,7 +370,9 @@ function ExpenseForm({
       if (!date || date > today) {
         throw new Error("Wybierz datę nie późniejszą niż dzisiaj.");
       }
-      const amount = parseAmount(String(data.get("amount")));
+      const amount = parseAmount(amountInput);
+      if (selected.length === 0)
+        throw new Error("Wybierz co najmniej jedną osobę do podziału.");
       const payer = choosePayer(participants, payerQuery, payerId, pinnedLabel);
       await onSave({
         title,
@@ -343,6 +380,8 @@ function ExpenseForm({
         purchase_date: date,
         category: String(data.get("category")),
         ...payer,
+        split_mode: "equal",
+        participant_ids: selected,
       });
       onClose();
     } catch (err) {
@@ -402,7 +441,8 @@ function ExpenseForm({
               name="amount"
               inputMode="decimal"
               placeholder="0,00"
-              defaultValue={initial ? minorToInput(initial.amount) : undefined}
+              value={amountInput}
+              onChange={(event) => setAmountInput(event.target.value)}
               required
             />
           </label>
@@ -476,6 +516,48 @@ function ExpenseForm({
             {payerHint}
           </p>
         </div>
+        <fieldset className="expense-split" disabled={saving}>
+          <legend>Równy podział kosztu</legend>
+          <p className="payer-hint">
+            Zaznacz osoby, które dzielą koszt. Płatnik może pozostać poza
+            podziałem.
+          </p>
+          {people.map((person) => (
+            <label key={person.id}>
+              <input
+                type="checkbox"
+                checked={selected.includes(person.id)}
+                onChange={(event) =>
+                  setChosen(
+                    event.target.checked
+                      ? [...selected, person.id]
+                      : selected.filter((id) => id !== person.id),
+                  )
+                }
+              />
+              {person.name}
+            </label>
+          ))}
+          {selected.length === 0 && (
+            <p className="payer-hint">Wybierz co najmniej jedną osobę.</p>
+          )}
+          {shares.length > 0 && (
+            <div className="split-preview">
+              <strong>Kwota na osobę</strong>
+              <ol>
+                {selected.map((id, index) => (
+                  <li key={id}>
+                    {names.get(id)}:{" "}
+                    <strong>{formatMoney(shares[index])}</strong>
+                  </li>
+                ))}
+              </ol>
+              <p className="payer-hint">
+                Pozostałe grosze dostają po kolei osoby od początku tej listy.
+              </p>
+            </div>
+          )}
+        </fieldset>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -780,6 +862,7 @@ export default function App() {
             date: row.purchase_date,
             payer: row.payer_display_name,
             payerId: row.payer_participant_id,
+            participants: row.participants,
           })),
         );
         setError("");
