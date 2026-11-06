@@ -1,6 +1,6 @@
 # Expense Tracker — frontend
 
-Ekran wydatków w React, TypeScript i Vite. Kwoty są zapisywane przez API w PostgreSQL i zostają po odświeżeniu. Budżet na pasku nadal jest przykładową stałą, nie saldem grupy.
+Ekran wydatków w React, TypeScript i Vite. Kwoty są zapisywane przez API w PostgreSQL i zostają po odświeżeniu. Pasek budżetu pokazuje wykorzystanie budżetu grupy.
 
 ## Uruchomienie
 
@@ -12,21 +12,7 @@ npm ci
 npm run dev
 ```
 
-Na samym komputerze:
-
-```powershell
-npm run dev
-```
-
-Z telefonu w domowym Wi-Fi, gdy backend już działa:
-
-```powershell
-npm run dev:lan
-```
-
-Otwórz adres wypisany przez Vite. `dev` używa zwykle <http://127.0.0.1:5173>. `dev:lan` nasłuchuje na `0.0.0.0:5173`, a telefon wchodzi na IPv4 komputera. Pełna instrukcja, w tym zapora Windows i `ipconfig`: [Uruchomienie i dostęp z telefonu](../.README.md#uruchomienie-i-dostęp-z-telefonu). Serwer zatrzymasz przez `Ctrl+C`.
-
-Bez działającego API ekran pokaże błąd połączenia. Nie ma logowania: każdy w tej sieci może czytać i zmieniać wydatki.
+Otwórz <http://127.0.0.1:5173>, zarejestruj konto i zaloguj się e-mailem. Serwer zatrzymasz przez Ctrl+C. Backend dla lokalnego HTTP wymaga ustawienia SESSION_COOKIE_SECURE=false. Logowanie z telefonu wymaga HTTPS. [Instrukcja backendu](../backend/README.md#7-api-i-konta).
 
 ## Co można sprawdzić
 
@@ -35,11 +21,11 @@ Bez działającego API ekran pokaże błąd połączenia. Nie ma logowania: każ
 3. Kliknij kategorię obok wykresu, aby przejść do przefiltrowanej listy.
 4. Zmień miesiąc; dla pustego miesiąca pojawi się komunikat zamiast transakcji.
 5. Otwórz formularz i wpisz `0`, `-1` lub kwotę z trzema miejscami po przecinku — zapis zostanie odrzucony.
-6. Odśwież stronę — dodany wydatek zostaje. Przyciski „Edytuj” i „Usuń” zapisują zmianę w bazie.
+6. Odśwież stronę — dodany wydatek zostaje. Przyciski „Edytuj” i „Anuluj” zapisują zmianę w bazie. Anulowany wydatek zachowuje udziały i historię.
 7. Otwórz „Osoby”, dodaj kogoś, spróbuj dodać to samo imię inną wielkością liter i wycofaj osobę, która nie jest ostatnia.
 8. W formularzu wydatku wpisz imię, które już jest na liście — wybrana zostanie ta osoba, bez drugiej pozycji.
 
-Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Podział kategorii i pasek budżetu są wizualizacjami, nie rozliczeniem między użytkownikami. „Twój udział w płatnościach” to suma wpisów opłaconych przez „Ja”.
+Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Podział kategorii i pasek budżetu są wizualizacjami, nie rozliczeniem między użytkownikami. „Twój udział w płatnościach” to suma wpisów opłaconych przez uczestnika przypisanego do zalogowanego konta.
 
 ## Kontrola kodu
 

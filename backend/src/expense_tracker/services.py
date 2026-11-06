@@ -6,23 +6,35 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from expense_tracker.access import AccessContext, require_group
-from expense_tracker.errors import Conflict, InvalidData, NotFound
+from expense_tracker.access import (
+    AccessContext,
+    active_memberships,
+    require_group,
+    require_membership,
+)
+from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
 from expense_tracker.models import (
     Category,
     EqualShare,
     Expense,
     ExpenseParticipant,
     Group,
+    GroupMembership,
     GroupParticipant,
+    User,
 )
-from expense_tracker.names import normalise_display_name, participant_name_key
+from expense_tracker.names import (
+    distinct_active_name,
+    normalise_display_name,
+    participant_name_key,
+)
 from expense_tracker.schemas import (
     BUDGET_OUT_OF_RANGE,
     MAX_MINOR,
     EqualShareRead,
     ExpenseParticipantRead,
     ExpenseRead,
+    ExpenseUpdate,
     ExpenseWrite,
     GroupCreate,
     GroupUpdate,
@@ -59,36 +71,76 @@ class SavedParticipant:
 
 
 def list_groups(session: Session, access: AccessContext) -> list[Group]:
-    # TODO(accounts): filter by membership of access.user_id.
-    # Until accounts exist, every group on this machine is listed.
-    _ = access.user_id
-    return list(session.scalars(select(Group).order_by(Group.created_at, Group.id)))
+    group_ids = active_memberships(access.user_id).with_only_columns(
+        GroupMembership.group_id
+    )
+    return list(
+        session.scalars(
+            select(Group)
+            .where(Group.id.in_(group_ids))
+            .order_by(Group.created_at, Group.id)
+        )
+    )
 
 
 def create_group(session: Session, data: GroupCreate, access: AccessContext) -> Group:
-    """Create a group and its first participant, „Ja”.
-
-    The caller commits. A second call with the same name is another group.
-    """
-    # TODO(accounts): store access.user_id as the creator and add a membership.
-    # Until accounts exist, any caller on the local network can create a group.
-    _ = access.user_id
+    user = session.get(User, access.user_id)
+    if user is None or not user.is_active:
+        raise Forbidden("Konto jest niedostępne.")
     group = Group(
         name=data.name,
         kind=data.kind,
         currency="PLN",
+        created_by_user_id=user.id,
         monthly_budget_minor=_budget_minor(data.monthly_budget_minor),
     )
     session.add(group)
     session.flush()
-    _participant_for_name(
-        session,
-        group.id,
-        DEFAULT_PARTICIPANT_NAME,
-        reuse_active=True,
-    )
-    session.refresh(group)
+    _add_owner(session, group, user)
     return group
+
+
+def _add_owner(session: Session, group: Group, user: User) -> None:
+    keys = set(
+        session.scalars(
+            select(GroupParticipant.name_key).where(
+                GroupParticipant.group_id == group.id
+            )
+        )
+    )
+    label = normalise_display_name(user.display_name) or DEFAULT_PARTICIPANT_NAME
+    name, key = distinct_active_name(label, keys)
+    participant = GroupParticipant(group_id=group.id, display_name=name, name_key=key)
+    session.add(participant)
+    session.flush()
+    session.add(
+        GroupMembership(
+            group_id=group.id,
+            participant_id=participant.id,
+            user_id=user.id,
+            is_owner=True,
+        )
+    )
+    session.flush()
+
+
+def claim_legacy_group(session: Session, group_id: UUID, email: str) -> None:
+    group = session.scalar(select(Group).where(Group.id == group_id).with_for_update())
+    if group is None:
+        raise NotFound("Nie znaleziono grupy.")
+    if group.created_by_user_id is not None or session.scalar(
+        select(GroupMembership.id).where(GroupMembership.group_id == group.id).limit(1)
+    ):
+        raise Conflict("Grupa ma już przypisane konto.")
+    user = session.scalar(
+        select(User).where(
+            User.email == email.strip().lower(), User.is_active.is_(True)
+        )
+    )
+    if user is None:
+        raise NotFound("Nie znaleziono aktywnego konta.")
+    group.created_by_user_id = user.id
+    _add_owner(session, group, user)
 
 
 def update_group(
@@ -103,7 +155,7 @@ def update_group(
     the budget. The row is locked so two phones cannot both win the same
     version. The caller commits.
     """
-    group = require_group(session, group_id, access)
+    group = require_group(session, group_id, access, owner=True)
     session.execute(select(Group).where(Group.id == group_id).with_for_update())
     session.refresh(group)
     if group.version != data.version:
@@ -155,7 +207,8 @@ def add_participant(
     An active name that normalises to the same key is a conflict. The caller
     commits. A concurrent insert is turned into the same conflict.
     """
-    require_group(session, group_id, access)
+    require_group(session, group_id, access, owner=True)
+    session.execute(select(Group.id).where(Group.id == group_id).with_for_update())
     participant, reactivated = _participant_for_name(
         session,
         group_id,
@@ -172,8 +225,11 @@ def rename_participant(
     data: ParticipantRename,
     access: AccessContext,
 ) -> GroupParticipant:
-    require_group(session, group_id, access)
+    require_group(session, group_id, access, owner=True)
+    session.execute(select(Group.id).where(Group.id == group_id).with_for_update())
     participant = _participant_in_group(session, group_id, participant_id)
+    session.refresh(participant)
+    _check_participant_version(participant, data.version)
     if participant.retired_at is not None:
         raise InvalidData(PARTICIPANT_RETIRED_RENAME)
     display_name, key = _name_parts(data.display_name)
@@ -186,6 +242,7 @@ def rename_participant(
         raise Conflict(DUPLICATE_PARTICIPANT)
     participant.display_name = display_name
     participant.name_key = key
+    participant.version += 1
     _flush_name(session, participant)
     return participant
 
@@ -195,11 +252,14 @@ def retire_participant(
     group_id: UUID,
     participant_id: UUID,
     access: AccessContext,
+    version: int,
 ) -> GroupParticipant:
     """Mark a participant retired. The row and past expenses stay."""
-    require_group(session, group_id, access)
+    require_group(session, group_id, access, owner=True)
     session.execute(select(Group).where(Group.id == group_id).with_for_update())
     participant = _participant_in_group(session, group_id, participant_id)
+    session.refresh(participant)
+    _check_participant_version(participant, version)
     if participant.retired_at is not None:
         raise InvalidData(PARTICIPANT_ALREADY_RETIRED)
     active_ids = session.scalars(
@@ -210,9 +270,22 @@ def retire_participant(
     ).all()
     if len(active_ids) <= 1:
         raise InvalidData(LAST_PARTICIPANT)
+    if session.scalar(
+        select(GroupMembership.id).where(
+            GroupMembership.participant_id == participant.id,
+            GroupMembership.status == "active",
+        )
+    ):
+        raise InvalidData("Nie można wycofać osoby powiązanej z aktywnym kontem.")
     participant.retired_at = datetime.now(UTC)
+    participant.version += 1
     session.flush()
     return participant
+
+
+def _check_participant_version(participant: GroupParticipant, version: int) -> None:
+    if participant.version != version:
+        raise Conflict("Dane osoby zmieniły się. Odśwież widok.")
 
 
 def list_expenses(
@@ -221,10 +294,10 @@ def list_expenses(
     access: AccessContext,
     month: str | None,
 ) -> list[ExpenseRead]:
-    require_group(session, group_id, access)
+    membership = require_membership(session, group_id, access)
     statement = (
         select(Expense)
-        .where(Expense.group_id == group_id)
+        .where(Expense.group_id == group_id, Expense.status == "confirmed")
         .options(*EXPENSE_READ_OPTIONS)
         .order_by(Expense.purchase_date.desc(), Expense.id.desc())
     )
@@ -235,7 +308,7 @@ def list_expenses(
             Expense.purchase_date < end,
         )
     rows = session.scalars(statement).unique()
-    return [_expense_read(expense) for expense in rows]
+    return [_expense_read(expense, membership) for expense in rows]
 
 
 def create_expense(
@@ -250,6 +323,7 @@ def create_expense(
     payer = _resolve_payer(session, group_id, data, expense=None)
     expense = Expense(
         group_id=group_id,
+        created_by_user_id=access.user_id,
         payer_participant_id=payer.id,
         category_id=category.id,
         title=data.title,
@@ -268,11 +342,12 @@ def update_expense(
     session: Session,
     group_id: UUID,
     expense_id: UUID,
-    data: ExpenseWrite,
+    data: ExpenseUpdate,
     access: AccessContext,
 ) -> ExpenseRead:
     _lock_expense_group(session, group_id, access)
     expense = _expense_in_group(session, group_id, expense_id)
+    _check_expense_write(session, group_id, expense, access, data.version)
     members = _split_members(session, group_id, data.participant_ids, expense.id)
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
@@ -294,22 +369,45 @@ def update_expense(
 def get_expense(
     session: Session, group_id: UUID, expense_id: UUID, access: AccessContext
 ) -> ExpenseRead:
-    require_group(session, group_id, access)
+    membership = require_membership(session, group_id, access)
     return _expense_read(
-        _expense_in_group(session, group_id, expense_id, with_split=True)
+        _expense_in_group(session, group_id, expense_id, with_split=True), membership
     )
 
 
-def delete_expense(
+def void_expense(
     session: Session,
     group_id: UUID,
     expense_id: UUID,
     access: AccessContext,
+    version: int,
 ) -> None:
     _lock_expense_group(session, group_id, access)
     expense = _expense_in_group(session, group_id, expense_id)
-    session.delete(expense)
+    _check_expense_write(session, group_id, expense, access, version)
+    expense.status = "voided"
+    expense.voided_at = expense.updated_at = datetime.now(UTC)
+    expense.voided_by_user_id = access.user_id
+    expense.version += 1
     session.flush()
+
+
+def _can_edit_expense(expense: Expense, membership: GroupMembership) -> bool:
+    return membership.is_owner or expense.created_by_user_id == membership.user_id
+
+
+def _check_expense_write(
+    session: Session,
+    group_id: UUID,
+    expense: Expense,
+    access: AccessContext,
+    version: int,
+) -> None:
+    membership = require_membership(session, group_id, access)
+    if not _can_edit_expense(expense, membership):
+        raise Forbidden("Możesz zmieniać tylko własne wydatki.")
+    if expense.version != version or expense.status != "confirmed":
+        raise Conflict("Wydatek zmienił się lub został anulowany. Odśwież widok.")
 
 
 def seed_default_group(session: Session) -> bool:
@@ -411,6 +509,7 @@ def _participant_for_name(
         raise InvalidData(RETIRED_PAYER_ON_UPDATE)
     if retired is not None:
         retired.retired_at = None
+        retired.version += 1
         try:
             with session.begin_nested():
                 session.flush()
@@ -572,9 +671,15 @@ def _expense_in_group(
     return expense
 
 
-def _expense_read(expense: Expense) -> ExpenseRead:
+def _expense_read(expense: Expense, membership: GroupMembership) -> ExpenseRead:
     return ExpenseRead(
         split_mode=expense.split_mode,
+        status=expense.status,
+        voided_at=expense.voided_at,
+        voided_by_user_id=expense.voided_by_user_id,
+        can_edit=expense.status == "confirmed"
+        and _can_edit_expense(expense, membership),
+        paid_by_me=expense.payer_participant_id == membership.participant_id,
         participants=[
             ExpenseParticipantRead.model_validate(member)
             for member in expense.participants

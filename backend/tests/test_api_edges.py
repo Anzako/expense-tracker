@@ -123,14 +123,14 @@ def test_other_group_ids_do_not_reveal_or_change_expenses(client: TestClient) ->
 
     stolen = client.put(
         f"/api/groups/{home_id}/expenses/{expense_id}",
-        json=_expense("Podmiana", home_payer),
+        json={**_expense("Podmiana", home_payer), "version": 1},
     )
     assert stolen.status_code == 404
-    removed = client.delete(f"/api/groups/{home_id}/expenses/{expense_id}")
+    removed = client.delete(f"/api/groups/{home_id}/expenses/{expense_id}?version=1")
     assert removed.status_code == 404
     unknown = client.put(
         f"/api/groups/{home_id}/expenses/{uuid4()}",
-        json=_expense("Brak", home_payer),
+        json={**_expense("Brak", home_payer), "version": 1},
     )
     assert unknown.status_code == 404
 

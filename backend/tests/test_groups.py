@@ -4,6 +4,7 @@ from datetime import date
 from uuid import uuid4
 
 import pytest
+from conftest import TEST_USER_ID
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import Engine, text
@@ -197,7 +198,7 @@ def test_expenses_participants_and_category_totals_stay_in_their_group(
 def test_service_update_uses_version_and_keeps_groups_apart(
     db_session: Session,
 ) -> None:
-    access = AccessContext()
+    access = AccessContext(TEST_USER_ID)
     home = create_group(
         db_session,
         GroupCreate(name="Dom", kind="home", monthly_budget_minor=10000),
@@ -290,7 +291,7 @@ def test_second_session_loses_the_same_group_version(
     clean_database: None, engine: Engine
 ) -> None:
     del clean_database
-    access = AccessContext()
+    access = AccessContext(TEST_USER_ID)
     with Session(engine) as setup:
         group = create_group(setup, GroupCreate(name="Dom"), access)
         setup.commit()

@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -19,6 +20,64 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from expense_tracker.database import Base
+
+
+class IdentityMixin:
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+
+
+class CreatedMixin:
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class UpdatedMixin:
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class User(IdentityMixin, CreatedMixin, UpdatedMixin, Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint("email = lower(email)", name="ck_users_email_lower"),
+        CheckConstraint(
+            "length(btrim(display_name)) > 0", name="ck_users_display_name"
+        ),
+        CheckConstraint(
+            "length(btrim(password_hash)) > 0", name="ck_users_password_hash"
+        ),
+    )
+
+    email: Mapped[str] = mapped_column(String(254))
+    display_name: Mapped[str] = mapped_column(String(100))
+    password_hash: Mapped[str] = mapped_column(String(512))
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+
+
+class AuthSession(IdentityMixin, CreatedMixin, Base):
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
+        CheckConstraint(
+            "token_hash ~ '^[a-f0-9]{64}$'", name="ck_auth_sessions_token_hash"
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_auth_sessions_expiry"),
+        Index("ix_auth_sessions_user_id", "user_id"),
+        Index("ix_auth_sessions_expires_at", "expires_at"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_auth_sessions_user")
+    )
+    token_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Group(Base):
@@ -53,6 +112,9 @@ class Group(Base):
         Text(),
         nullable=False,
         server_default=text("'home'"),
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_groups_creator", ondelete="RESTRICT")
     )
     monthly_budget_minor: Mapped[int | None] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(
@@ -93,6 +155,7 @@ class GroupParticipant(Base):
             name="fk_group_participants_group_id",
             ondelete="RESTRICT",
         ),
+        CheckConstraint("version >= 1", name="ck_group_participants_version_positive"),
         Index("ix_group_participants_group_id", "group_id"),
         Index(
             "uq_group_participants_active_name",
@@ -112,6 +175,7 @@ class GroupParticipant(Base):
         server_default=func.now(),
         nullable=False,
     )
+    version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -147,6 +211,11 @@ class Expense(Base):
         CheckConstraint("currency = 'PLN'", name="ck_expenses_currency_pln"),
         CheckConstraint("length(trim(title)) > 0", name="ck_expenses_title_not_blank"),
         CheckConstraint("version >= 1", name="ck_expenses_version_positive"),
+        CheckConstraint(
+            "(status = 'confirmed' AND voided_at IS NULL AND voided_by_user_id IS NULL) OR "
+            "(status = 'voided' AND voided_at IS NOT NULL AND voided_by_user_id IS NOT NULL)",
+            name="ck_expenses_void_state",
+        ),
         CheckConstraint("split_mode = 'equal'", name="ck_expenses_split_mode"),
         ForeignKeyConstraint(
             ["group_id"],
@@ -198,6 +267,15 @@ class Expense(Base):
         Integer,
         nullable=False,
         server_default=text("1"),
+    )
+
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_expenses_creator", ondelete="RESTRICT")
+    )
+    status: Mapped[str] = mapped_column(Text, server_default=text("'confirmed'"))
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    voided_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_expenses_voider", ondelete="RESTRICT")
     )
 
     category: Mapped[Category] = relationship(
@@ -258,3 +336,41 @@ class EqualShare(Base):
     expense_id: Mapped[UUID] = mapped_column(primary_key=True)
     participant_id: Mapped[UUID] = mapped_column(primary_key=True)
     amount_minor: Mapped[int] = mapped_column(BigInteger)
+
+
+class GroupMembership(IdentityMixin, Base):
+    __tablename__ = "group_memberships"
+    __table_args__ = (
+        UniqueConstraint("group_id", "user_id", name="uq_memberships_group_user"),
+        UniqueConstraint("participant_id", name="uq_memberships_participant"),
+        ForeignKeyConstraint(
+            ["group_id", "participant_id"],
+            ["group_participants.group_id", "group_participants.id"],
+            name="fk_memberships_participant",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'left', 'revoked')", name="ck_memberships_status"
+        ),
+        Index("ix_memberships_user_id", "user_id"),
+        Index(
+            "uq_memberships_active_owner",
+            "group_id",
+            unique=True,
+            postgresql_where=text("is_owner AND status = 'active'"),
+        ),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(
+        ForeignKey("groups.id", name="fk_memberships_group", ondelete="RESTRICT")
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", name="fk_memberships_user", ondelete="RESTRICT")
+    )
+    participant_id: Mapped[UUID] = mapped_column()
+    is_owner: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
