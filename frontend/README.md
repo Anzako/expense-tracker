@@ -55,3 +55,9 @@ npm run build
 Testy wykorzystują wbudowany runner Node.js; sprawdzają parsowanie, walidację i formatowanie kwot. `build` sprawdza typy i tworzy pliki w ignorowanym `dist/`. `npm run format` poprawia formatowanie.
 
 Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package-lock.json`. Folderów `node_modules` i `dist` nie przenosimy przez Git.
+
+## Równy podział wydatku
+
+W formularzu nowego wydatku zaznaczeni są aktywni uczestnicy grupy. Wybierz dowolny niepusty podzbiór i sprawdź kwotę przy każdej osobie przed zapisem. Płatnika wybiera się osobno. Jeśli wpiszesz nowego płatnika, zapis utworzy jego wpis w grupie. Wybór osób do podziału obejmuje uczestników dostępnych w formularzu. Edycja otwiera zapisany skład, także gdy ktoś został później wycofany. Kolejność podglądu wyznacza kolejność przydziału pojedynczych groszy.
+
+Funkcja wymaga backendu z migracją Alembic `b5e1a8d439c2`. Przy aktualizacji zastosuj `uv run alembic upgrade head` w katalogu `backend` zgodnie z instrukcją backendu, a potem uruchom ponownie obie usługi.

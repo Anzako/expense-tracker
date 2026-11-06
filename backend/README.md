@@ -219,3 +219,9 @@ docker compose exec db psql -U expense_tracker -d expense_tracker
 ```
 
 Polecenie otwiera terminal bazy. Wyjście: `\q`.
+
+## Równy podział wydatków (PR 5)
+
+`POST /api/groups/{group_id}/expenses` i `PUT /api/groups/{group_id}/expenses/{expense_id}` przyjmują `split_mode: "equal"` (domyślnie) i opcjonalną listę `participant_ids`. Jej kolejność wyznacza przydział reszty groszowej. Pominięcie listy przy tworzeniu wybiera wszystkich aktywnych uczestników, a przy aktualizacji zachowuje skład. Odpowiedzi zapisu oraz odczyt listy i pojedynczego wydatku zwracają `participants` i `equal_shares`. Kwoty są całkowitymi groszami.
+
+Po wykonaniu kopii używanej bazy uruchom `uv run alembic upgrade head` z katalogu `backend` i uruchom ponownie backend. Migracja `b5e1a8d439c2` przypisuje całość historycznego wydatku jego płatnikowi. Cofnięcie migracji usuwa zapisane podziały. Szczegóły w [DATABASE_DESIGN.md](../DATABASE_DESIGN.md#6-wydatek-i-jego-uczestnicy).

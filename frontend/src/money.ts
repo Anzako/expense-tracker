@@ -36,3 +36,14 @@ export function formatMoney(amount: number): string {
   const cents = String(absolute % 100).padStart(2, "0");
   return `${amount < 0 ? "−" : ""}${whole},${cents} zł`;
 }
+
+// BigInt division truncates exactly, including amounts with a remainder.
+export function equalAmounts(totalMinor: number, count: number): number[] {
+  const total = BigInt(totalMinor);
+  const divisor = BigInt(count);
+  const base = total / divisor;
+  const remainder = total % divisor;
+  return Array.from({ length: count }, (_, index) =>
+    Number(base + (BigInt(index) < remainder ? 1n : 0n)),
+  );
+}

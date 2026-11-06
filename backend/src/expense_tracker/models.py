@@ -147,6 +147,7 @@ class Expense(Base):
         CheckConstraint("currency = 'PLN'", name="ck_expenses_currency_pln"),
         CheckConstraint("length(trim(title)) > 0", name="ck_expenses_title_not_blank"),
         CheckConstraint("version >= 1", name="ck_expenses_version_positive"),
+        CheckConstraint("split_mode = 'equal'", name="ck_expenses_split_mode"),
         ForeignKeyConstraint(
             ["group_id"],
             ["groups.id"],
@@ -182,6 +183,7 @@ class Expense(Base):
         server_default=text("'PLN'"),
     )
     total_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    split_mode: Mapped[str] = mapped_column(Text, server_default=text("'equal'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -206,3 +208,53 @@ class Expense(Base):
         primaryjoin="Expense.payer_participant_id == GroupParticipant.id",
         foreign_keys=[payer_participant_id],
     )
+
+    participants: Mapped[list["ExpenseParticipant"]] = relationship(
+        order_by="ExpenseParticipant.allocation_order", passive_deletes="all"
+    )
+
+
+class ExpenseParticipant(Base):
+    __tablename__ = "expense_participants"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "expense_id"],
+            ["expenses.group_id", "expenses.id"],
+            name="fk_expense_participants_expense",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "participant_id"],
+            ["group_participants.group_id", "group_participants.id"],
+            name="fk_expense_participants_same_group",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "expense_id", "allocation_order", name="uq_expense_participants_order"
+        ),
+        CheckConstraint("allocation_order >= 0", name="ck_expense_participants_order"),
+    )
+
+    expense_id: Mapped[UUID] = mapped_column(primary_key=True)
+    participant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    group_id: Mapped[UUID] = mapped_column()
+    allocation_order: Mapped[int] = mapped_column()
+    name_snapshot: Mapped[str | None] = mapped_column(String(100))
+    share: Mapped["EqualShare"] = relationship(passive_deletes="all")
+
+
+class EqualShare(Base):
+    __tablename__ = "equal_shares"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["expense_id", "participant_id"],
+            ["expense_participants.expense_id", "expense_participants.participant_id"],
+            name="fk_equal_shares_expense_participant",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("amount_minor >= 0", name="ck_equal_shares_amount_nonnegative"),
+    )
+
+    expense_id: Mapped[UUID] = mapped_column(primary_key=True)
+    participant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
