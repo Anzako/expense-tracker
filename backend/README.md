@@ -135,7 +135,7 @@ Przypisanie tworzy osobny rekord uczestnika dla właściciela i zachowuje dotych
 
 Edycja grupy, uczestnika i wydatku przyjmuje `version` w treści żądania. Wycofanie uczestnika i anulowanie wydatku przyjmują `?version=N`. Nieaktualna wersja zwraca 409. Anulowany wydatek znika z bieżącej listy i pozostaje dostępny po identyfikatorze wraz z udziałami. Migracja blokuje cofnięcie schematu z anulowanymi wydatkami, aby nie przywrócić ich do bieżących zestawień.
 
-Logowanie z telefonu wymaga HTTPS z zaufanym certyfikatem. Lokalny wyjątek HTTP działa tylko przy połączeniu z tego samego komputera.
+Logowanie z telefonu wymaga osobnej [konfiguracji HTTPS w sieci domowej](#dostęp-z-telefonu-przez-https-windows).
 
 ### 8. Testy i jakość kodu
 
@@ -189,6 +189,20 @@ Dane pozostają w wolumenie. Również `docker compose down` domyślnie zachowuj
 - Każdy komputer ma własne `.env`, `.venv`, kontenery i dane bazy. Konto Docker nie synchronizuje tych danych.
 - Migracje odtwarzają strukturę, nie rekordy. Dane przenosi się kopią i odtworzeniem bazy albo korzysta z osobno skonfigurowanej wspólnej bazy sieciowej.
 - Zmiana głównej wersji PostgreSQL przy istniejącym wolumenie wymaga zaplanowanej aktualizacji lub przeniesienia danych; nie wystarczy podmienić tagu obrazu.
+
+## Dostęp z telefonu przez HTTPS (Windows)
+
+**Tylko na komputerze.** Standardowe uruchomienie na `127.0.0.1` nie wymaga reguły przychodzącej w Zaporze Windows. Otwórz `http://127.0.0.1:5173` na komputerze, na którym działa aplikacja.
+
+**Z telefonu w tej samej sieci Wi-Fi.** Na każdym komputerze osobno skonfiguruj HTTPS i sprawdź reguły jego zapory. Telefon musi ufać certyfikatowi użytemu przez ten komputer. Dostęp skonfiguruj w następującej kolejności.
+
+1. Uruchom aplikację na istniejącej skonfigurowanej bazie. W PowerShell wykonaj `ipconfig` i odczytaj adres IPv4 aktywnej karty Wi-Fi. Przykładowy adres aplikacji to `https://192.168.1.20:8443`. Podstaw rzeczywisty adres komputera. Po zmianie IP sprawdź adres nasłuchu, certyfikat i dozwolone źródło żądań.
+2. Skonfiguruj serwer HTTPS na adresie Wi-Fi komputera, np. na porcie `8443`. Serwer powinien podawać zbudowany frontend (`npm run build` tworzy `frontend/dist`) i przekazywać żądania `/api` do backendu. Telefon korzysta z tego samego adresu HTTPS dla frontendu i API. Przy osobnym proxy backend może nasłuchiwać na `127.0.0.1:8444`. Dla backendu obsługującego ten dostęp ustaw `SESSION_COOKIE_SECURE=true` oraz dodaj dokładny adres HTTPS do `AUTH_ALLOWED_ORIGINS`, np. `AUTH_ALLOWED_ORIGINS=["https://192.168.1.20:8443"]`. Backend musi widzieć żądania jako HTTPS. Możesz użyć HTTPS również między proxy a backendem, z weryfikacją certyfikatu backendu przez proxy.
+3. Użyj certyfikatu obejmującego adres, który wpisujesz na telefonie. Dla lokalnego urzędu certyfikacji przenieś na telefon jego publiczny certyfikat z zaufanego źródła i zainstaluj go. Klucze prywatne przechowuj poza repozytorium, z dostępem tylko dla uprawnionego użytkownika i usługi. Na iPhonie ręcznie zainstalowany certyfikat główny wymaga dodatkowego włączenia zaufania do SSL/TLS. [Instrukcja Apple](https://support.apple.com/pl-pl/102390)
+4. Jeśli zapora blokuje połączenia z telefonu, sprawdź profil sieci w Windows i reguły dla programu obsługującego HTTPS. Odpowiednia istniejąca reguła wystarczy. Jeśli potrzebujesz nowej, ogranicz ją do przychodzącego TCP `8443`, programu obsługującego HTTPS, właściwego profilu sieci i adresów z domowej podsieci. Wyraźna reguła blokująca dany program ma pierwszeństwo przed regułą zezwalającą. Node.js może pełnić rolę proxy HTTPS, jeśli ma odpowiednie zezwolenie. [Dokumentacja Zapory Windows](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules)
+5. Otwórz adres HTTPS na telefonie i sprawdź logowanie. Przy przekroczeniu czasu połączenia sprawdź nasłuch na adresie Wi-Fi, zaporę i to, czy telefon jest w tej samej sieci. Przy ostrzeżeniu o certyfikacie sprawdź zgodność adresu z certyfikatem i zaufanie do certyfikatu na telefonie.
+
+Do sieci domowej udostępnij tylko port HTTPS. Vite (`5173`), bezpośredni dostęp do backendu (`8000` lub `8444`) i PostgreSQL (`5432`) pozostaw na `127.0.0.1`. Do pracy z kontami używaj `npm run dev` na komputerze. `npm run dev:lan` wystawia Vite i jego proxy API przez HTTP, co przy lokalnym wyjątku HTTP pozwala obejść wymóg HTTPS za pomocą zmienionego nagłówka `Host`. Aplikacja jest przeznaczona do sieci domowej. Port HTTPS pozostaw bez przekierowania z internetu.
 
 ## Typowe problemy
 

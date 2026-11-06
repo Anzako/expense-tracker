@@ -12,7 +12,9 @@ npm ci
 npm run dev
 ```
 
-Otwórz <http://127.0.0.1:5173>, zarejestruj konto i zaloguj się e-mailem. Serwer zatrzymasz przez Ctrl+C. Backend dla lokalnego HTTP wymaga ustawienia SESSION_COOKIE_SECURE=false. Logowanie z telefonu wymaga HTTPS. [Instrukcja backendu](../backend/README.md#7-api-i-konta).
+Otwórz <http://127.0.0.1:5173>, zarejestruj konto i zaloguj się e-mailem. Serwer zatrzymasz przez Ctrl+C. Backend dla lokalnego HTTP wymaga ustawienia `SESSION_COOKIE_SECURE=false`. [Instrukcja backendu](../backend/README.md#7-api-i-konta).
+
+Z telefonu korzystaj z osobnego serwera HTTPS pod adresem Wi-Fi komputera, np. na porcie `8443`. Deweloperski port Vite `5173` pozostaw na `127.0.0.1`. [Konfiguracja HTTPS, certyfikatu i zapory](../backend/README.md#dostęp-z-telefonu-przez-https-windows).
 
 ## Co można sprawdzić
 
