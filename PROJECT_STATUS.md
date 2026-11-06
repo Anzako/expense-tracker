@@ -1,33 +1,33 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja: 2026-11-04.
+Aktualizacja dokumentacji: 2026-11-06. Źródło: przegląd plików zdalnej gałęzi `main` na GitHubie (commit `c6d03496771ffc0388ade9fa7420d9b9e3105542`). **Nie zweryfikowano lokalnego dysku, działających usług, faktycznej zawartości bazy ani wyników testów.**
 
-## Co jest w repozytorium
+## Potwierdzone w kodzie repozytorium
+- Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
+- PostgreSQL 18 przez `compose.yaml` (tylko usługa `db`); konfiguracja z lokalnego `.env`; SQLAlchemy i Alembic.
+- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku oraz konta/członkostwa. Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie wymaga osobnego sprawdzenia.
+- Frontend React/TypeScript/Vite: ekrany sesji, grup, wydatków, budżetu i równego podziału; API w `frontend/src/api.ts`.
+- Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`. **Nie uruchamiano ich podczas tego przeglądu.**
+- Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
+- Nie potwierdzono implementacji OCR, pozycji paragonów, sald/spłat i synchronizacji offline.
 
-- Repozytorium: https://github.com/Anzako/expense-tracker
-- PostgreSQL przez Docker Compose (`compose.yaml`, obraz `postgres:18`). Backend łączy się z bazą (`expense_tracker.database`, hasło tylko w lokalnym `.env`).
-- Alembic: `c47dca04048e` tworzy `households`. `f3a8c1d4e6b2` zmienia tę tabelę w `groups` (bez kasowania wierszy) i dodaje `group_participants`, `categories` oraz `expenses`. Kwota wydatku to `total_minor` w groszach (`BIGINT`). `a91c4e7b2d58` dopisuje `group_participants.name_key` i częściowy indeks unikalny aktywnych nazw. Nie kasuje osób. Gdy w jednej grupie aktywne imiona po normalizacji się pokrywają, najstarszy wiersz zostaje przy swoim imieniu, a kolejne dostają widoczny sufiks „ (2)”, „ (3)” i tak dalej. `c1d8e4a7b903` dopuszcza rodzaj `personal` i dodaje opcjonalny `groups.monthly_budget_minor` (grosze, `NULL` = brak budżetu). Nie kasuje grup.
-- API: `GET /health` oraz `/api` — tworzenie i lista grup, zmiana nazwy, rodzaju i budżetu (z polem `version`). Nowa grupa dostaje uczestnika „Ja”. Lista aktywnych uczestników, dodanie (albo wznowienie wycofanej osoby), zmiana nazwy i wycofanie. Wydatek przyjmuje płatnika jako id albo nowe imię; istniejące imię nie tworzy drugiej osoby. Jest też lista, filtr miesiąca, zmiana i usunięcie wydatków. Wydatki, osoby i sumy kategorii są liczone tylko w wybranej grupie.
-- Pusta baza dostaje grupę „Nasze gospodarstwo” i uczestnika „Ja” poleceniem `python -m expense_tracker.bootstrap`. Polecenie można powtórzyć; nie dokłada drugiej grupy.
-- Frontend (React, TypeScript, Vite) czyta i zapisuje te dane. Adresy są względne (`/api`). `npm run dev:lan` nasłuchuje na `0.0.0.0:5173` i przekazuje `/api` do backendu na `127.0.0.1:8000`.
-- CI w `.github/workflows/ci.yml`: ruff, pytest na PostgreSQL 18 (osobna baza testowa), lint, format, testy i build frontendu. Hasło w workflow jest fikcyjne (`ci-test-password`).
+## Ważne rozbieżności dokumentacji
+- Poprzednia wersja tego pliku (2026-11-04) twierdziła, że konta nie istnieją; na aktualnej gałęzi są już zaimplementowane mechanizmy kont, sesji i członkostwa.
+- `PRODUCT_SPEC.md` zawiera historyczne zdanie o demonstracyjnym frontendzie i tabeli `households`. To opis stanu z 2026-10-28, a nie bieżącej implementacji.
+- `.README.md` jest faktyczną nazwą pliku głównego README; nie zmieniać nazwy bez sprawdzenia odwołań.
 
-## Odchylenie od specyfikacji
+## Zasady pracy i uruchamiania
+- Przed pracą odczytaj `AGENTS.md`, ten status oraz odpowiednie dokumenty. Procedury agentów są w `.agents/skills/` (project-context, safe-start, change-and-commit); stare instrukcje Copilota usunięto. **Przy każdym commicie sprawdź i uaktualnij odpowiednie pliki Markdown w tym samym commicie**, a jeśli nie wymagają zmiany — odnotuj powód.
+- Uruchamiaj z **istniejącego lokalnego repozytorium**. Preferowana lokalizacja na głównym komputerze: `D:\Antek\Repos` (odszukaj katalog repo). Na drugim komputerze sprawdź `C:\Repos` oraz historyczne `C:\repos\expense-tracker`; lokalizacja niepotwierdzona.
+- **Używaj bieżącej skonfigurowanej bazy danych i zachowaj jej dane.** Nie twórz nowej bazy na potrzeby PR, nie resetuj wolumenu, nie wykonuj destrukcyjnych migracji bez zgody. Testy CI mają własną izolowaną bazę testową; nie podłączaj do nich bazy użytkownika.
+- Przed migracją sprawdź połączenie, aktualną rewizję i kopię zapasową. Szczegóły: `AGENTS.md` i `backend/README.md`.
 
-[PRODUCT_SPEC.md](PRODUCT_SPEC.md) zakłada osobne konta już na tym etapie. Ich nie ma. Aplikacja jest do testów jednej osoby w domowym Wi-Fi. Usługi dostają identyfikator grupy i `AccessContext`; członkostwo ma być sprawdzane w `require_group`, gdy dojdzie logowanie. Do tego czasu każdy w sieci lokalnej może odczytać i zmienić dane. To jest opisane w [README](.README.md#uruchomienie-i-dostęp-z-telefonu).
+## Najbliższe kroki
+1. Na właściwym komputerze zweryfikować lokalną ścieżkę, gałąź, status Git, instancję Docker i istniejący wolumen PostgreSQL (bez zmian w danych).
+2. Sprawdzić stan Alembic i uruchomić aplikację na aktualnej bazie; zweryfikować logowanie, grupy, wydatki i podział.
+3. Uruchomić bezpieczne testy/lint oraz sprawdzić aktualny CI.
+4. Dopiero po tej weryfikacji wybrać następny zakres funkcjonalny ze specyfikacji.
 
-Poza zakresem zostają paragony, OCR, podział kosztów, salda, spłaty, role i hosting publiczny.
-
-## Uruchomienie
-
-Instrukcja Windows/PowerShell, w tym telefon: [README](.README.md#uruchomienie-i-dostęp-z-telefonu) oraz [backend/README.md](backend/README.md).
-
-## Historia środowiska (2026-10-27)
-
-Zapis z tamtej daty, bez ponownej weryfikacji na komputerze właściciela:
-
-- Gałąź main była na commicie `2b2395385699f50d89c95e6d63ec1ffad070c40d`. Środowisko `backend\.venv` powstawało z Pythona 3.14.2 przy `.python-version` wskazującym 3.13.
-- Zależności: `uv sync --locked`. Wtedy testy konfiguracji przechodziły, ruff był czysty. Pojawiało się ostrzeżenie Starlette o przyszłej zmianie `httpx` w `TestClient` — nadal może wystąpić.
-- Docker Desktop 4.97.0 / Engine 29.2.1 wg ówczesnego zapisu użytkownika; później w statusie podano Engine 29.9.2 i Compose v5.6.1 oraz PostgreSQL 18.6 w kontenerze. Wolumen danych nazywa się `expense-tracker_postgres_data` tylko po `docker compose`; `docker compose down -v` usuwa dane.
-- VS Code: interpreter `backend/.venv/Scripts/python.exe` w ignorowanym `.vscode/settings.json`.
-- uv 0.13.6 był używany na tamtym komputerze. W CI wersja uv pochodzi z `astral-sh/setup-uv`.
+## Historia
+- 2026-11-04: poprzedni status dokumentował etap przed wdrożeniem kont.
+- 2026-11-06: audyt zdalnego `main`, synchronizacja instrukcji i statusu; brak lokalnego uruchomienia.
