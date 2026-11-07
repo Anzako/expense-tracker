@@ -236,4 +236,36 @@ Po wykonaniu kopii używanej bazy uruchom `uv run alembic upgrade head` z katalo
 
 Po aktualizacji zależności wykonaj kopię skonfigurowanej bazy i zastosuj migrację `7f3e0b92a6c4` poleceniem `uv run alembic upgrade head` z katalogu backend. Zdjęcia wchodzą w skład kopii PostgreSQL. Migracja odmawia cofnięcia, jeśli tabela zawiera paragony.
 
-`POST /api/groups/{group_id}/expenses/with-receipt` przyjmuje wydatek, obraz w Base64 i opcjonalną listę `items` z zatwierdzonymi nazwami, groszami i kategoriami. Wydatek, obraz i pozycje zapisują się atomowo. `PUT` wydatku przyjmuje pozycje razem z aktualną wersją, a jawne `items: []` wybiera jedną kategorię całego paragonu. Właściciel zmienia domyślną kategoryzację nowych paragonów polem `receipt_item_categories_enabled` w ustawieniach grupy. `GET /api/groups/{group_id}/expenses/{expense_id}/receipt` udostępnia obraz aktywnym członkom właściwej grupy. Sam OCR odbywa się w przeglądarce.
+`POST /api/groups/{group_id}/expenses/with-receipt` przyjmuje wydatek, obraz w Base64 i opcjonalną listę `items` z zatwierdzonymi nazwami, groszami i kategoriami. Wydatek, obraz i pozycje zapisują się atomowo. `PUT` wydatku przyjmuje pozycje razem z aktualną wersją, a jawne `items: []` wybiera jedną kategorię całego paragonu. Właściciel zmienia domyślną kategoryzację nowych paragonów polem `receipt_item_categories_enabled` w ustawieniach grupy. `GET /api/groups/{group_id}/expenses/{expense_id}/receipt` udostępnia obraz aktywnym członkom właściwej grupy. Odczyt dostępny w interfejsie odbywa się w przeglądarce.
+
+
+## Opcjonalny adapter Anthropic (etap 1)
+
+Backend zawiera kontrakt `ReceiptAnalyzer`, schemat `ReceiptAnalysis` i asynchroniczny
+`AnthropicReceiptAnalyzer.analyze(image_base64)`. Nie ma jeszcze endpointu ani przycisku
+AI; adapter nie zapisuje danych. Domyślnie `RECEIPT_AI_PROVIDER=disabled`.
+
+Po `uv sync --locked` ustawienia backendu można skonfigurować w lokalnym `.env`:
+`RECEIPT_AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` i `ANTHROPIC_MODEL`.
+Klucz pozostaje wyłącznie w backendzie. Nie umieszczaj go w zmiennych Vite ani w Git.
+Model domyślny `claude-haiku-4-5` zweryfikowano w oficjalnej dokumentacji modeli
+Anthropic 2026-11-07; dostępność na koncie i jakość wymagają osobnego sprawdzenia.
+
+Adapter używa Messages API z obrazem i wymuszonym narzędziem `receipt_draft`, następnie
+waliduje jego argumenty przez Pydantic. Nie wykonuje narzędzi z odpowiedzi modelu.
+Niepewne dane pozostają `null`, kwoty muszą być całkowitymi groszami, ilości są tekstem
+dziesiętnym. Kwota pozycji jest po rabacie; rabatu informacyjnego nie odejmujemy drugi raz.
+Niezgodna suma daje ostrzeżenie, bez zmiany kwot. Wynik wymaga sprawdzenia i potwierdzenia.
+
+Obowiązują istniejące limity obrazu 10 MB / 25 MP i weryfikacja formatu JPG/PNG/WebP.
+`RECEIPT_AI_TIMEOUT_SECONDS` domyślnie wynosi 30 (1–120), a
+`RECEIPT_AI_MAX_TOKENS` 4096 (256–8192). SDK ma wyłączone automatyczne retry.
+Limit tokenów ogranicza generowanie; przerwana odpowiedź jest odrzucana. Adapter nie
+loguje zdjęcia, treści paragonu ani błędów dostawcy. Nie włączaj logowania debug SDK
+na prywatnych paragonach. Rate limiting i metryki należą do kolejnego etapu endpointu.
+
+Testy `tests/test_receipt_analysis.py` używają syntetycznego obrazu i mocków API/HTTP;
+nie potrzebują klucza, bazy ani płatnych wywołań.
+
+Źródła: [modele](https://platform.claude.com/docs/en/about-claude/models/overview),
+[odpowiedzi strukturalne](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).

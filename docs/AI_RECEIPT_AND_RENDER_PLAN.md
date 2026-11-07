@@ -1,6 +1,6 @@
 # Plan prac: Anthropic API, następnie Render
 
-Status: **zaplanowane**. Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
+Status: **etap 1 zaimplementowany do przeglądu; etapy 0 i 2–5 pozostają do wykonania**. Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
 
 ## Punkt wyjścia
 
@@ -77,3 +77,13 @@ Status: **zaplanowane**. Data decyzji: 2026-11-07. Właściciel projektu wybrał
 ## Pierwsze konkretne zadanie
 
 Zweryfikować lokalne repozytorium i aktywną bazę, zabezpieczyć dane, a następnie wykonać mały PR zawierający wyłącznie konfigurację Anthropic, interfejs `ReceiptAnalyzer`, adapter i testy z mockami — bez zmian schematu bazy i bez zmian w frontendzie.
+
+
+## Realizacja etapu 1 — 2026-11-07
+
+Dodano konfigurację, kontrakt, adapter i testy z mockami; szczegóły ustawień w
+`backend/README.md`. Model `claude-haiku-4-5` sprawdzono w aktualnej dokumentacji.
+69 testów bez PostgreSQL, Ruff i formatowanie przeszły. Nie wykonywano wywołań płatnych.
+Etap 0 pozostaje niezweryfikowany: środowisko chmurowe nie ma lokalnej instalacji ani
+używanej bazy właściciela. Nie zmieniano schematu i nie uruchamiano migracji.
+Następny zakres kodu: etap 2 (autoryzacja, endpoint, limity i bezpieczne błędy).

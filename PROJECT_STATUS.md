@@ -25,12 +25,24 @@ Aktualizacja dokumentacji: 2026-11-07. PR #8 z gałęzi `codex/receipt-ocr` zost
 - Przed migracją sprawdź połączenie, aktualną rewizję i kopię zapasową. Szczegóły: `AGENTS.md` i `backend/README.md`.
 - Dostęp z telefonu wymaga osobnej konfiguracji HTTPS na każdym komputerze. W sieci domowej udostępniaj tylko port HTTPS. `dev:lan` wystawia proxy Vite przez HTTP i przy lokalnym wyjątku HTTP pozwala obejść kontrolę transportu. [Instrukcja dostępu z telefonu](backend/README.md#dostęp-z-telefonu-przez-https-windows).
 
+## Adapter Anthropic — etap 1 (2026-11-07)
+
+- Dodano oficjalne SDK, ustawienia backendu (domyślnie wyłączone), kontrakt `ReceiptAnalyzer`,
+  schemat szkicu i adapter Messages API z walidacją obrazu oraz argumentów narzędzia.
+- Szkic nie zapisuje wydatków, dopuszcza brakujące pola i ostrzega o różnicach sum.
+  Nie dodano endpointu, zmian React ani migracji. Lokalny Tesseract pozostaje dostępny.
+- Weryfikacja: 69 testów backendu bez PostgreSQL przeszło (w tym SDK z mockowanym HTTP),
+  Ruff i sprawdzenie formatowania przeszły. Testy wykonano na Pythonie 3.13.5.
+- Pierwszy szerszy przebieg miał błędy dwóch testów wymagających konfiguracji PostgreSQL;
+  nie uruchamiano bazy ani migracji. Pełna integracja PostgreSQL pozostaje do CI.
+- Nie wykonano płatnych wywołań, pomiarów jakości/kosztu ani weryfikacji lokalnej instalacji.
+
 ## Najbliższe kroki
 
 Szczegółowa kolejność, zadania i kryteria ukończenia: [Plan: Anthropic API → Render](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
-2. Dodać w małym PR konfigurację Anthropic, adapter `ReceiptAnalyzer` i testy z mockami — bez zmian bazy i React.
+2. Przejrzeć i scalić etap 1: konfigurację Anthropic, adapter `ReceiptAnalyzer` i testy z mockami — bez zmian bazy i React.
 3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
 4. Sprawdzić jakość i koszt na zestawie polskich paragonów. Dopiero potem przygotować testowe wdrożenie Render z osobną bazą.
 
