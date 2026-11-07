@@ -18,7 +18,9 @@ Priorytetem jest baza danych i lokalny odczyt paragonów, aby użytkownik mógł
 - Telefon i komputer znajdują się w tej samej sieci Wi-Fi. Komputer musi być włączony, a usługi uruchomione.
 - Użytkownik może zrobić zdjęcie przy dodawaniu paragonu lub wybrać istniejące zdjęcie, zależnie od możliwości przeglądarki telefonu.
 - Pierwszy zakres nie obejmuje publicznego hostingu ani dostępu spoza tej sieci. Wspólne Wi-Fi nie zastępuje logowania ani autoryzacji.
-- Zdjęcia nie są wysyłane do zewnętrznych usług OCR/AI. Wybór lokalnego silnika i sposób uruchamiania pozostają zadaniem technicznym.
+- Obecny OCR Tesseract.js działa lokalnie w przeglądarce, bez wysyłania zdjęć do dostawcy AI.
+
+**Nowy kierunek prac (2026-11-07):** Po lokalnym OCR dodajemy *opcjonalną* analizę zdjęcia przez Anthropic API w backendzie, dopiero po świadomym kliknięciu przez użytkownika i poinformowaniu o wysłaniu obrazu do zewnętrznego dostawcy. Dotychczasowy odczyt lokalny i ręczne wprowadzanie pozostają dostępne. Wynik AI jest wyłącznie edytowalną propozycją i nie może automatycznie zapisać ani zatwierdzić wydatku. Po przetestowaniu jakości i kosztów planowane jest udostępnienie aplikacji przez HTTPS na Render; szczegółowy plan: [AI_RECEIPT_AND_RENDER_PLAN.md](docs/AI_RECEIPT_AND_RENDER_PLAN.md). Wymaga to osobnego sprawdzenia zasad prywatności, retencji i konfiguracji produkcyjnej.
 
 ## 3. Grupy, konta i uczestnicy
 

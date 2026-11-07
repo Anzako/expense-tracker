@@ -1,6 +1,6 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-06. Stan implementacji na gałęzi `codex/receipt-ocr`. Weryfikacja poniżej obejmuje testy lokalne i izolowaną bazę CI. Migracja kategoryzacji nadal wymaga wdrożenia na używanej bazie.
+Aktualizacja dokumentacji: 2026-11-07. PR #8 z gałęzi `codex/receipt-ocr` został scalony do `main` jako commit `0206711294be0bf381a5995c7038a6ed2ae821c7`. CI PR #8 zakończyło się sukcesem (backend i frontend). Nie sprawdzono w tej rozmowie lokalnej bazy i nie uruchamiano na niej migracji.
 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
@@ -26,11 +26,16 @@ Aktualizacja dokumentacji: 2026-11-06. Stan implementacji na gałęzi `codex/rec
 - Dostęp z telefonu wymaga osobnej konfiguracji HTTPS na każdym komputerze. W sieci domowej udostępniaj tylko port HTTPS. `dev:lan` wystawia proxy Vite przez HTTP i przy lokalnym wyjątku HTTP pozwala obejść kontrolę transportu. [Instrukcja dostępu z telefonu](backend/README.md#dostęp-z-telefonu-przez-https-windows).
 
 ## Najbliższe kroki
-1. Uruchomić testy integracyjne zapisu, migracji i autoryzacji na izolowanej bazie CI.
-2. Przed wdrożeniem migracji `15ab3ed915d0` sprawdzić aktualny stan PostgreSQL i wykonać kopię zapasową.
-3. Sprawdzić słownik i parser na rzeczywistych paragonach z różnych sklepów.
+
+Szczegółowa kolejność, zadania i kryteria ukończenia: [Plan: Anthropic API → Render](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
+
+1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
+2. Dodać w małym PR konfigurację Anthropic, adapter `ReceiptAnalyzer` i testy z mockami — bez zmian bazy i React.
+3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
+4. Sprawdzić jakość i koszt na zestawie polskich paragonów. Dopiero potem przygotować testowe wdrożenie Render z osobną bazą.
 
 ## Historia
+- 2026-11-07: scalono PR #8 (OCR w przeglądarce, pozycje, zdjęcia, salda). Pozytywne CI dotyczy gałęzi PR; zapisano plan integracji Anthropic API i późniejszego hostingu Render. Brak zmian w używanej bazie w ramach tego działania.
 - 2026-11-06: dodano kategorie pozycji paragonu, ustawienie grupy i raportowanie według pozycji. Lokalnie przeszły 44 testy backendu bez PostgreSQL, 22 testy frontendu, Ruff, ESLint, Prettier i build. Sprawdzono syntetyczny obraz paragonu w Tesseract oraz SQL migracji offline. Pierwszy przebieg CI potwierdził testy zapisu i autoryzacji, a starsza asercja liczby kategorii wymagała aktualizacji.
 - 2026-11-06: dodano osobny formularz paragonu, lokalny OCR i migrację zapisu zdjęć. Przeszły 43 testy backendu bez PostgreSQL i 20 testów frontendu. W przeglądarce potwierdzono odczyt syntetycznego paragonu. Weryfikacja zapisu i pobierania na PostgreSQL pozostaje do CI.
 - 2026-11-06: dodano odczyt sald i propozycji przelewów dla zatwierdzonych wydatków. Lokalnie przeszło 38 testów backendu bez PostgreSQL i 18 testów frontendu. Testy integracyjne PostgreSQL czekają na CI.
