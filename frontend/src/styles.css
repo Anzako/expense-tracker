@@ -894,6 +894,14 @@ form select {
   width: 100%;
   color: #33472c;
 }
+form input[name="receiptCategories"] {
+  width: auto;
+  margin: 0 0.5rem 0 0;
+}
+.receipt-item + .receipt-item {
+  margin-top: 1rem;
+  border-top: 1px solid #dce3d5;
+}
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1755,6 +1763,77 @@ main :is(input, textarea, select) {
 }
 .split-preview ol {
   padding-left: 20px;
+}
+
+.balances-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.expense-create-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.receipt-image {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+  margin: 12px 0;
+}
+
+.receipt-input pre {
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.balances-card {
+  min-width: 0;
+  padding: 20px;
+}
+
+.balances-card ul {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.balances-card li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.balances-card small {
+  display: block;
+}
+
+.balance-value {
+  text-align: right;
+}
+
+.balance-value[data-sign="plus"] {
+  color: var(--green);
+}
+
+.balance-value[data-sign="minus"] {
+  color: #a33c2d;
+}
+
+@media (max-width: 700px) {
+  nav {
+    flex-wrap: wrap;
+  }
 }
 
 .auth-card {

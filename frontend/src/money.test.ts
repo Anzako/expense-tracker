@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("formats large balance totals without rounding grosze", () => {
+  assert.equal(formatMoney(9_007_199_254_740_993n), "90 071 992 547 409,93 zł");
+});
 import {
   equalAmounts,
   formatMoney,

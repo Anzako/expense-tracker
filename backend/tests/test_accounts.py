@@ -20,6 +20,7 @@ from expense_tracker.services import claim_legacy_group
 def test_registration_sessions_and_csrf(clean_database: None, engine: Engine) -> None:
     with TestClient(app, base_url="https://testserver") as anonymous:
         assert anonymous.get("/api/groups").status_code == 401
+        assert anonymous.get(f"/api/groups/{TEST_USER_ID}/balances").status_code == 401
         assert anonymous.post("/api/groups", json={}).status_code == 401
         login = {"email": "Second@EXAMPLE.ORG", "password": TEST_PASSWORD}
         register = {**login, "display_name": "Ja"}
@@ -104,6 +105,7 @@ def test_membership_versions_and_void_history(
         assert other.post("/api/auth/login", json=login).status_code == 200
         assert other.get("/api/groups").json() == []
         assert other.get(f"{root}/participants").status_code == 404
+        assert other.get(f"{root}/balances").status_code == 404
         assert other.get(url).status_code == 404
         assert other.put(url, json={**payload, "version": 1}).status_code == 404
         assert other.delete(url, params={"version": 1}).status_code == 404

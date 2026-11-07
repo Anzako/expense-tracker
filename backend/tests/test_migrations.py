@@ -62,14 +62,17 @@ def test_upgrade_preserves_household_and_downgrade_restores_it(
     command.upgrade(config, "head")
     with migration_engine.connect() as connection:
         row = connection.execute(
-            text("SELECT name, kind, currency FROM groups WHERE id = :id"),
+            text(
+                "SELECT name, kind, currency, receipt_item_categories_enabled "
+                "FROM groups WHERE id = :id"
+            ),
             {"id": household_id},
         ).one()
-        assert tuple(row) == ("Stare gospodarstwo", "home", "PLN")
+        assert tuple(row) == ("Stare gospodarstwo", "home", "PLN", True)
         categories = connection.execute(
             text("SELECT count(*) FROM categories")
         ).scalar_one()
-        assert categories == 5
+        assert categories == 6
     command.downgrade(config, "base")
     command.upgrade(config, "head")
 
@@ -181,7 +184,7 @@ def test_upgrade_keeps_household_identity_and_bootstrap_adds_ja(
         )
         assert (
             connection.execute(text("SELECT count(*) FROM categories")).scalar_one()
-            == 5
+            == 6
         )
 
 

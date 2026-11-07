@@ -9,6 +9,7 @@ from pydantic import (
     Field,
     SecretStr,
     StrictInt,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -50,6 +51,7 @@ class GroupUpdate(BaseModel):
     kind: GroupKind
     monthly_budget_minor: StrictInt | None
     version: StrictInt = Field(ge=1)
+    receipt_item_categories_enabled: bool | None = None
 
     @field_validator("monthly_budget_minor")
     @classmethod
@@ -65,6 +67,7 @@ class GroupRead(BaseModel):
     kind: str
     currency: str
     monthly_budget_minor: int | None
+    receipt_item_categories_enabled: bool
     version: int
     created_at: datetime
     updated_at: datetime
@@ -129,8 +132,25 @@ class ExpenseWrite(BaseModel):
         return self
 
 
+class ReceiptItemData(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=200)
+    amount_minor: StrictInt = Field(ge=0, le=MAX_MINOR)
+    category: str = Field(min_length=1, max_length=100)
+
+
 class ExpenseUpdate(ExpenseWrite):
+    items: list[ReceiptItemData] | None = Field(default=None, max_length=200)
     version: StrictInt = Field(ge=1)
+
+
+class ExpenseWithReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expense: ExpenseWrite
+    image_base64: str
+    items: list[ReceiptItemData] = Field(default_factory=list, max_length=200)
 
 
 class ExpenseParticipantRead(BaseModel):
@@ -149,6 +169,8 @@ class EqualShareRead(BaseModel):
 
 
 class ExpenseRead(BaseModel):
+    has_receipt: bool
+    items: list[ReceiptItemData] = Field(default_factory=list)
     status: Literal["confirmed", "voided"]
     voided_at: datetime | None
     voided_by_user_id: UUID | None
@@ -200,3 +222,29 @@ class UserResponse(BaseModel):
 class SessionResponse(BaseModel):
     user: UserResponse
     expires_at: datetime
+
+
+class ParticipantBalance(BaseModel):
+    participant_id: UUID
+    display_name: str
+    retired: bool
+    balance_minor: int
+
+    @field_serializer("balance_minor", return_type=str)
+    def serialize_balance(self, value: int) -> str:
+        return str(value)
+
+
+class SuggestedTransfer(BaseModel):
+    from_participant_id: UUID
+    to_participant_id: UUID
+    amount_minor: int
+
+    @field_serializer("amount_minor", return_type=str)
+    def serialize_amount(self, value: int) -> str:
+        return str(value)
+
+
+class GroupBalances(BaseModel):
+    balances: list[ParticipantBalance]
+    transfers: list[SuggestedTransfer]

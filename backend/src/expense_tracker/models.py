@@ -11,13 +11,15 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
     func,
+    select,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, foreign, mapped_column, relationship
 
 from expense_tracker.database import Base
 
@@ -82,6 +84,10 @@ class AuthSession(IdentityMixin, CreatedMixin, Base):
 
 class Group(Base):
     """A household or trip. Replaces the original ``households`` table."""
+
+    receipt_item_categories_enabled: Mapped[bool] = mapped_column(
+        server_default=text("true")
+    )
 
     __tablename__ = "groups"
     __table_args__ = (
@@ -203,7 +209,55 @@ class Category(Base):
     )
 
 
+class Receipt(Base):
+    __tablename__ = "receipts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "expense_id"],
+            ["expenses.group_id", "expenses.id"],
+            name="fk_receipts_expense",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "mime_type IN ('image/png', 'image/jpeg', 'image/webp')",
+            name="ck_receipts_mime",
+        ),
+        CheckConstraint(
+            "octet_length(content) BETWEEN 1 AND 10485760", name="ck_receipts_size"
+        ),
+    )
+
+    expense_id: Mapped[UUID] = mapped_column(primary_key=True)
+    group_id: Mapped[UUID] = mapped_column()
+    mime_type: Mapped[str] = mapped_column(String(16))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class ReceiptItem(Base):
+    __tablename__ = "receipt_items"
+    __table_args__ = (
+        CheckConstraint("position >= 0", name="ck_receipt_items_position"),
+        CheckConstraint("length(trim(name)) > 0", name="ck_receipt_items_name"),
+        CheckConstraint("amount_minor >= 0", name="ck_receipt_items_amount"),
+    )
+
+    expense_id: Mapped[UUID] = mapped_column(
+        ForeignKey("receipts.expense_id", ondelete="RESTRICT"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    category_id: Mapped[UUID] = mapped_column(ForeignKey("categories.id"))
+    category: Mapped[Category] = relationship()
+
+
 class Expense(Base):
+    receipt_items: Mapped[list[ReceiptItem]] = relationship(
+        primaryjoin=lambda: Expense.id == foreign(ReceiptItem.expense_id),
+        order_by=ReceiptItem.position,
+        viewonly=True,
+    )
+
     __tablename__ = "expenses"
     __table_args__ = (
         UniqueConstraint("group_id", "id", name="uq_expenses_group_id_id"),
@@ -244,6 +298,12 @@ class Expense(Base):
     group_id: Mapped[UUID] = mapped_column(nullable=False)
     payer_participant_id: Mapped[UUID] = mapped_column(nullable=False)
     category_id: Mapped[UUID] = mapped_column(nullable=False)
+    has_receipt: Mapped[bool] = column_property(
+        select(Receipt.expense_id)
+        .where(Receipt.expense_id == id)
+        .correlate_except(Receipt)
+        .exists()
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     purchase_date: Mapped[date] = mapped_column(Date, nullable=False)
     currency: Mapped[str] = mapped_column(

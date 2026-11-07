@@ -6,6 +6,7 @@ export type Group = {
   kind: string;
   currency: string;
   monthly_budget_minor: number | null;
+  receipt_item_categories_enabled: boolean;
   version: number;
   created_at: string;
   updated_at: string;
@@ -18,6 +19,7 @@ export type GroupInput = {
 };
 
 export type GroupUpdateInput = GroupInput & {
+  receipt_item_categories_enabled?: boolean;
   version: number;
 };
 
@@ -36,7 +38,15 @@ export type ExpenseParticipant = {
   name_snapshot: string | null;
 };
 
+export type ReceiptItem = {
+  name: string;
+  category: string;
+  amount_minor: number;
+};
+
 export type ExpenseRecord = {
+  items: ReceiptItem[];
+  has_receipt: boolean;
   can_edit: boolean;
   paid_by_me: boolean;
   split_mode: "equal";
@@ -66,6 +76,27 @@ export type ExpenseInput = {
   split_mode?: "equal";
   participant_ids?: string[];
 };
+
+export type GroupBalances = {
+  balances: {
+    participant_id: string;
+    display_name: string;
+    retired: boolean;
+    balance_minor: string;
+  }[];
+  transfers: {
+    from_participant_id: string;
+    to_participant_id: string;
+    amount_minor: string;
+  }[];
+};
+
+export function getGroupBalances(
+  groupId: string,
+  signal: AbortSignal,
+): Promise<GroupBalances> {
+  return request("/api/groups/" + groupId + "/balances", { signal });
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -202,11 +233,33 @@ export function createExpense(
 export function updateExpense(
   groupId: string,
   expenseId: string,
-  payload: ExpenseInput & { version: number },
+  payload: ExpenseInput & { version: number; items?: ReceiptItem[] },
 ): Promise<ExpenseRecord> {
   return request(`/api/groups/${groupId}/expenses/${expenseId}`, {
     method: "PUT",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function createExpenseWithReceipt(
+  groupId: string,
+  expense: ExpenseInput,
+  file: File,
+  items: ReceiptItem[],
+): Promise<ExpenseRecord> {
+  const image = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string")
+        resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+      else reject(new Error("Nie udało się odczytać pliku."));
+    };
+    reader.onerror = () => reject(new Error("Nie udało się odczytać pliku."));
+    reader.readAsDataURL(file);
+  });
+  return request("/api/groups/" + groupId + "/expenses/with-receipt", {
+    method: "POST",
+    body: JSON.stringify({ expense, image_base64: image, items }),
   });
 }
 

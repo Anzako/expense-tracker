@@ -44,6 +44,14 @@ Testy wykorzystują wbudowany runner Node.js; sprawdzają parsowanie, walidację
 
 Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package-lock.json`. Folderów `node_modules` i `dist` nie przenosimy przez Git.
 
+## Rozliczenia
+
+Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy, niezależnie od miesiąca.
+
+## Dodawanie z paragonu
+
+Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj paragon”. Przejrzyj tekst i wstaw rozpoznaną sumę, datę i pozycje. Możesz poprawić pozycje, dopisać brakujące i wybrać kategorie dla nieznanych produktów. Dopasuj sumę pozycji albo wybierz jedną kategorię dla całego paragonu. Właściciel może wyłączyć kategoryzację dla nowych paragonów w ustawieniach grupy. Silnik OCR i polski model są dostarczane z frontendem. Zdjęcie trafia na serwer dopiero przy zapisie wydatku. Członkowie grupy otwierają je przyciskiem „Paragon” na liście wydatków.
+
 ## Równy podział wydatku
 
 W formularzu nowego wydatku zaznaczeni są aktywni uczestnicy grupy. Wybierz dowolny niepusty podzbiór i sprawdź kwotę przy każdej osobie przed zapisem. Płatnika wybiera się osobno. Jeśli wpiszesz nowego płatnika, zapis utworzy jego wpis w grupie. Wybór osób do podziału obejmuje uczestników dostępnych w formularzu. Edycja otwiera zapisany skład, także gdy ktoś został później wycofany. Kolejność podglądu wyznacza kolejność przydziału pojedynczych groszy.
