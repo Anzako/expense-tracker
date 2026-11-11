@@ -93,5 +93,7 @@ Dwa xfail to błąd odpowiedzi HTTP 200, która nie jest JSON-em. Płatnego wywo
 Skrypt `backend/scripts/live_anthropic_receipts.py` i marker `live_anthropic` pozwalają
 właścicielowi później sprawdzić własne zdjęcia z ignorowanego katalogu `local_receipts/`.
 Etap 0 na komputerze właściciela pozostaje niezweryfikowany. Nie zmieniano schematu.
-Następny zakres kodu: naprawa tego błędu odpowiedzi, potem etap 2 (autoryzacja, endpoint,
-limity i bezpieczne błędy).
+Poprawki PR #9 obsługują uszkodzoną odpowiedź HTTP 200, rozróżniają błędy dostawcy
+i sprawdzają limit Base64 przed wysyłką. Aktualny model domyślny i jego źródło
+opisuje [README backendu](../backend/README.md#opcjonalny-adapter-anthropic-etap-1).
+Następny zakres kodu to etap 2, obejmujący autoryzację, endpoint i limit wywołań.

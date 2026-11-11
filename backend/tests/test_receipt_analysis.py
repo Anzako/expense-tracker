@@ -97,6 +97,27 @@ def test_inconsistent_sum_is_visible_and_not_corrected():
     assert any("Suma pozycji" in warning for warning in result.warnings)
 
 
+@pytest.mark.parametrize(
+    ("total", "warning_fragment"),
+    [
+        (1000, "Suma pozycji"),
+        (1234, "brakujących danych"),
+        (2000, "brakujących danych"),
+    ],
+)
+def test_partial_item_sum_warns_without_filling_missing_amount(total, warning_fragment):
+    payload = draft()
+    payload["total_minor"] = total
+    payload["items"].append(payload["items"][0] | {"amount_minor": None})
+    result, _, _ = run_adapter(payload)
+    assert result.total_minor == total
+    assert [item.amount_minor for item in result.items] == [1234, None]
+    assert len(result.warnings) == 1
+    assert warning_fragment in result.warnings[0]
+    result.check_totals()
+    assert len(result.warnings) == 1
+
+
 def test_discount_not_subtracted_twice():
     payload = draft()
     payload["items"][0]["discount_minor"] = 100
@@ -190,7 +211,7 @@ def test_real_sdk_serializes_request_with_mock_http_transport():
                 "id": "msg_test",
                 "type": "message",
                 "role": "assistant",
-                "model": "claude-haiku-4-5",
+                "model": "claude-haiku-5-5",
                 "stop_reason": "tool_use",
                 "stop_sequence": None,
                 "content": [

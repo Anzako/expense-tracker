@@ -53,12 +53,19 @@ Błąd adaptera, pokryty przez `xfail(strict=True)` w `backend/tests/test_anthro
 
 Płatnego wywołania nie było. Właściciel może później uruchomić `backend/scripts/live_anthropic_receipts.py` albo `pytest -m live_anthropic` na własnych zdjęciach z `local_receipts/` (katalog jest w `.gitignore`). Polecenia PowerShell są w `backend/README.md`.
 
+## Poprawki po recenzji PR #9 (2026-11-11)
+
+- Gałąź PR zawiera commit `qa/pr9-tests`, w tym testy SDK z mockowanym HTTP i ręczny skrypt do sprawdzania zdjęć.
+- Adapter odrzuca uszkodzone odpowiedzi HTTP 200 bez dołączania ciała odpowiedzi do wyjątku. Rozróżnia błędy dostawcy i sprawdza limit 10 MB Base64 przed wysyłką. Domyślny model to `claude-haiku-5-5`, z możliwością zmiany w `.env`.
+- Szkic sygnalizuje różnicę sum także wtedy, gdy już suma znanych pozycji przekracza odczytaną sumę paragonu. Osobne ostrzeżenie wskazuje braki uniemożliwiające sprawdzenie. Brakujące kwoty pozostają puste.
+- Lokalnie na Pythonie 3.13.15 `pytest -q` dał **130 zaliczonych, 1 pominięty** (płatny test), **52 odfiltrowane** (PostgreSQL). Oba wcześniejsze `xfail` przeszły bez tego oznaczenia. `ruff check .` przeszedł, a `ruff format --check .` potwierdził format 51 plików. Pełny przebieg PostgreSQL należy do CI. Nie wykonywano płatnych wywołań.
+
 ## Najbliższe kroki
 
 Szczegółowa kolejność, zadania i kryteria ukończenia: [Plan: Anthropic API → Render](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
-2. Przed scaleniem etapu 1 naprawić obsługę odpowiedzi HTTP 200, która nie jest poprawnym JSON-em (`AttributeError` albo `json.JSONDecodeError` zamiast `ReceiptAnalysisError`). Reszta adaptera z kontroli 2026-11-11 nie wymagała zmiany produkcyjnej.
+2. Zweryfikować pełny przebieg CI dla poprawek PR #9.
 3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
 4. Sprawdzić jakość i koszt na zestawie polskich paragonów. Dopiero potem przygotować testowe wdrożenie Render z osobną bazą.
 

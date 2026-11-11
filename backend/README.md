@@ -248,16 +248,21 @@ AI; adapter nie zapisuje danych. Domyślnie `RECEIPT_AI_PROVIDER=disabled`.
 Po `uv sync --locked` ustawienia backendu można skonfigurować w lokalnym `.env`:
 `RECEIPT_AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` i `ANTHROPIC_MODEL`.
 Klucz pozostaje wyłącznie w backendzie. Nie umieszczaj go w zmiennych Vite ani w Git.
-Model domyślny `claude-haiku-4-5` zweryfikowano w oficjalnej dokumentacji modeli
-Anthropic 2026-11-07; dostępność na koncie i jakość wymagają osobnego sprawdzenia.
+Domyślnie adapter używa `claude-haiku-5-5`. Zmienna `ANTHROPIC_MODEL` pozwala
+wybrać inny model obsługujący obraz i wymuszone wywołanie narzędzia.
+[Dokumentacja Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
 
 Adapter używa Messages API z obrazem i wymuszonym narzędziem `receipt_draft`, następnie
 waliduje jego argumenty przez Pydantic. Nie wykonuje narzędzi z odpowiedzi modelu.
 Niepewne dane pozostają `null`, kwoty muszą być całkowitymi groszami, ilości są tekstem
 dziesiętnym. Kwota pozycji jest po rabacie; rabatu informacyjnego nie odejmujemy drugi raz.
-Niezgodna suma daje ostrzeżenie, bez zmiany kwot. Wynik wymaga sprawdzenia i potwierdzenia.
+Suma znanych kwot ponad sumą paragonu oraz każda różnica przy komplecie kwot dają
+ostrzeżenie. Jeśli brakuje danych do rozstrzygnięcia, szkic zawiera ostrzeżenie o brakach.
+Wynik wymaga sprawdzenia i potwierdzenia.
 
-Obowiązują istniejące limity obrazu 10 MB / 25 MP i weryfikacja formatu JPG/PNG/WebP.
+Przed wysłaniem adapter sprawdza limit Claude API wynoszący 10 MB po zakodowaniu
+obrazu w Base64. Stosuje też wspólną walidację obrazu, w tym limit 25 MP i formaty
+JPG, PNG i WebP. [Limity obrazów Claude API](https://platform.claude.com/docs/en/build-with-claude/vision).
 `RECEIPT_AI_TIMEOUT_SECONDS` domyślnie wynosi 30 (1–120), a
 `RECEIPT_AI_MAX_TOKENS` 4096 (256–8192). SDK ma wyłączone automatyczne retry.
 Limit tokenów ogranicza generowanie; przerwana odpowiedź jest odrzucana. Adapter nie
@@ -266,11 +271,12 @@ na prywatnych paragonach: przy poziomie DEBUG SDK wypisuje treść żądania, w 
 w Base64. Klucz API nie wchodzi do tego wpisu. Rate limiting i metryki należą do
 kolejnego etapu endpointu.
 
-Odpowiedź HTTP 200, która nie jest poprawnym JSON-em, nie jest jeszcze zamieniana na
-bezpieczny `ReceiptAnalysisError`. Bez nagłówka JSON SDK oddaje surowy tekst i adapter
-kończy się `AttributeError`. Przy `Content-Type: application/json` i uszkodzonej treści
-wychodzi `json.JSONDecodeError`, a pole `.doc` trzyma ciało odpowiedzi. Opisują to
-oczekiwane niepowodzenia w `tests/test_anthropic_transport.py`.
+Adapter zamienia błędy dostawcy na `ReceiptAnalysisError` z kodem i krótkim polskim
+komunikatem. Kody rozróżniają autoryzację (`provider_auth`), odrzucone żądanie
+(`provider_bad_request`), zbyt duży obraz (`image_too_large`), limit zapytań
+(`provider_rate_limit`), chwilową niedostępność (`provider_unavailable`) i uszkodzoną
+odpowiedź (`provider_invalid_response`). Uszkodzona odpowiedź HTTP 200 jest odrzucana
+bez dołączania jej treści do wyjątku.
 
 Testy `tests/test_receipt_analysis.py` używają syntetycznego obrazu i mocków API/HTTP.
 `tests/test_anthropic_transport.py` puszcza prawdziwe SDK przez `httpx.MockTransport`.

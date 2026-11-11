@@ -74,7 +74,7 @@ def message(content: list[object], stop_reason: str = "tool_use") -> dict[str, o
         "id": "msg_test",
         "type": "message",
         "role": "assistant",
-        "model": "claude-haiku-4-5",
+        "model": "claude-haiku-5-5",
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "content": content,
@@ -111,6 +111,8 @@ def install_transport(
         calls.append(request)
         if isinstance(response, BaseException):
             raise response
+        if isinstance(response, httpx.Response):
+            return response
         if isinstance(response, bytes):
             return httpx.Response(200, content=response)
         status, body = response
@@ -159,6 +161,8 @@ def assert_secret_hidden(exc: BaseException, caplog: pytest.LogCaptureFixture) -
     assert SECRET not in caplog.text
     assert RECEIPT_TEXT not in str(exc)
     assert RECEIPT_TEXT not in rendered
+    assert RECEIPT_TEXT not in caplog.text
+    assert exc.__context__ is None
     assert exc.__cause__ is None
     assert exc.__suppress_context__ is True
 
@@ -175,6 +179,7 @@ def test_valid_tool_response_uses_integer_grosze(
     assert result.items[0].amount_minor == 1250
     assert result.warnings == []
     body = request_json(calls)
+    assert body["model"] == "claude-haiku-5-5"
     assert body["system"] == PROMPT
     assert body["tool_choice"] == {"type": "tool", "name": "receipt_draft"}
     assert calls[0].headers["x-api-key"] == SECRET
@@ -202,7 +207,10 @@ def test_missing_fields_stay_null(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.currency is None
     assert result.total_minor is None
     assert result.items is None
-    assert result.warnings == ["Nieczytelny paragon"]
+    assert result.warnings == [
+        "Nieczytelny paragon",
+        "Nie można sprawdzić sumy paragonu z powodu brakujących danych.",
+    ]
 
 
 def test_totals_mismatch_warns_without_changing_amounts(
@@ -311,11 +319,25 @@ def test_prompt_injection_cannot_change_the_draft_schema(
     assert "niepoprawny" in str(rejected)
 
 
-@pytest.mark.parametrize("status", [429, 500, 503, 529])
+@pytest.mark.parametrize(
+    ("status", "code", "message_fragment"),
+    [
+        (400, "provider_bad_request", "odrzuciła żądanie"),
+        (401, "provider_auth", "klucz API"),
+        (403, "provider_auth", "klucz API"),
+        (413, "image_too_large", "10 MB Base64"),
+        (429, "provider_rate_limit", "limit zapytań"),
+        (500, "provider_unavailable", "niedostępna"),
+        (503, "provider_unavailable", "niedostępna"),
+        (529, "provider_unavailable", "niedostępna"),
+    ],
+)
 def test_status_errors_are_safe_and_not_retried(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     status: int,
+    code: str,
+    message_fragment: str,
 ) -> None:
     caplog.set_level(logging.DEBUG)
     body = {
@@ -326,7 +348,8 @@ def test_status_errors_are_safe_and_not_retried(
     }
     result, calls = run(monkeypatch, (status, body))
     assert isinstance(result, ReceiptAnalysisError)
-    assert str(result) == "Usługa analizy AI jest niedostępna. Spróbuj później."
+    assert result.code == code
+    assert message_fragment in str(result)
     assert len(calls) == 1
     assert calls[0].headers["x-stainless-retry-count"] == "0"
     assert_secret_hidden(result, caplog)
@@ -344,71 +367,39 @@ def test_timeout_and_connection_errors_are_safe_and_not_retried(
     caplog.set_level(logging.DEBUG)
     result, calls = run(monkeypatch, failure)
     assert isinstance(result, ReceiptAnalysisError)
-    assert str(result) == "Usługa analizy AI jest niedostępna. Spróbuj później."
+    assert result.code == "provider_unavailable"
+    assert "niedostępna" in str(result)
     assert len(calls) == 1
     assert_secret_hidden(result, caplog)
 
 
 def _expect_safe_provider_failure(
-    monkeypatch: pytest.MonkeyPatch, response: httpx.Response
-) -> None:
-    calls: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request)
-        return response
-
-    class Wrapped(ORIGINAL_HTTP_CLIENT):
-        def __init__(self, **kwargs: object) -> None:
-            kwargs["transport"] = httpx.MockTransport(handler)
-            super().__init__(**kwargs)
-
-    monkeypatch.setattr(base_client, "AsyncHttpxClientWrapper", Wrapped)
-
-    async def call() -> ReceiptAnalysis:
-        return await AnthropicReceiptAnalyzer(analyzer_settings()).analyze(image_b64())
-
-    with pytest.raises(ReceiptAnalysisError) as caught:
-        asyncio.run(call())
-    assert calls
-    assert SECRET not in str(caught.value)
-    assert RECEIPT_TEXT not in str(caught.value)
-    assert caught.value.__cause__ is None
-
-
-@pytest.mark.xfail(
-    reason=(
-        "A non-JSON HTTP 200 is not an anthropic.APIError. With strict response "
-        "validation off, the SDK returns the raw text, and the adapter then crashes "
-        "with AttributeError ('str' object has no attribute 'content') instead of "
-        "ReceiptAnalysisError."
-    ),
-    strict=True,
-    raises=AttributeError,
-)
-def test_non_json_success_body_is_a_safe_error(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    response: httpx.Response,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    result, calls = run(monkeypatch, response)
+    assert isinstance(result, ReceiptAnalysisError)
+    assert result.code == "provider_invalid_response"
+    assert len(calls) == 1
+    assert_secret_hidden(result, caplog)
+
+
+def test_non_json_success_body_is_a_safe_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     raw = f"not-json {SECRET} {RECEIPT_TEXT}".encode()
-    _expect_safe_provider_failure(monkeypatch, httpx.Response(200, content=raw))
+    _expect_safe_provider_failure(monkeypatch, caplog, httpx.Response(200, content=raw))
 
 
-@pytest.mark.xfail(
-    reason=(
-        "An application/json HTTP 200 that is not valid JSON raises "
-        "json.JSONDecodeError from the SDK parser. The adapter only catches "
-        "anthropic.APIError, so the parser error is not turned into "
-        "ReceiptAnalysisError. JSONDecodeError.doc keeps the raw body."
-    ),
-    strict=True,
-    raises=json.JSONDecodeError,
-)
 def test_invalid_json_content_type_is_a_safe_error(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     raw = f'{{"broken": "{SECRET} {RECEIPT_TEXT}"'.encode()
     _expect_safe_provider_failure(
         monkeypatch,
+        caplog,
         httpx.Response(200, content=raw, headers={"content-type": "application/json"}),
     )
 
@@ -470,13 +461,19 @@ def test_webp_media_type_comes_from_bytes(monkeypatch: pytest.MonkeyPatch) -> No
     assert source["media_type"] == "image/webp"
 
 
-def test_oversized_byte_image_does_not_call_the_network(
+def test_base64_size_limit_rejects_before_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    encoded = b64encode(b"\x00" * (MAX_IMAGE_BYTES + 1)).decode()
+    image = Image.new("RGB", (2500, 1000))
+    buffer = BytesIO()
+    image.save(buffer, "PNG", compress_level=0)
+    raw = buffer.getvalue()
+    assert len(raw) < MAX_IMAGE_BYTES
+    encoded = b64encode(raw).decode()
+    assert len(encoded) > 10_000_000
     result, calls = run(monkeypatch, (200, message([tool(draft())])), encoded=encoded)
-    assert isinstance(result, InvalidData)
-    assert "10 MB" in str(result)
+    assert isinstance(result, ReceiptAnalysisError)
+    assert result.code == "image_too_large"
     assert calls == []
 
 
@@ -502,6 +499,30 @@ def test_disabled_provider_creates_no_client_and_makes_no_request(
     with pytest.raises(ReceiptAnalysisError, match="wyłączona"):
         asyncio.run(call())
     assert calls == []
+
+
+def test_missing_api_key_is_a_safe_auth_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_client(**kwargs: object) -> None:
+        pytest.fail("Anthropic client was created without an API key")
+
+    monkeypatch.setattr(
+        "expense_tracker.anthropic_receipts.AsyncAnthropic", unexpected_client
+    )
+    config = analyzer_settings().model_copy(update={"anthropic_api_key": None})
+    with pytest.raises(ReceiptAnalysisError, match="klucz API") as caught:
+        asyncio.run(AnthropicReceiptAnalyzer(config).analyze(image_b64()))
+    assert caught.value.code == "provider_auth"
+
+
+def test_model_can_be_overridden_in_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
+    result, calls = run(monkeypatch, (200, message([tool(draft())])))
+    assert isinstance(result, ReceiptAnalysis)
+    assert request_json(calls)["model"] == "claude-haiku-4-5-20251001"
 
 
 def test_api_key_is_absent_from_debug_logs_and_the_public_error(
