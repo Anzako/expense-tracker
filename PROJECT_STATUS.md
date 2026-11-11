@@ -1,6 +1,6 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-07. PR #8 z gałęzi `codex/receipt-ocr` został scalony do `main` jako commit `0206711294be0bf381a5995c7038a6ed2ae821c7`. CI PR #8 zakończyło się sukcesem (backend i frontend). Nie sprawdzono w tej rozmowie lokalnej bazy i nie uruchamiano na niej migracji.
+Aktualizacja dokumentacji: 2026-11-11. PR #8 z gałęzi `codex/receipt-ocr` został scalony do `main` jako commit `0206711294be0bf381a5995c7038a6ed2ae821c7`. CI PR #8 zakończyło się sukcesem (backend i frontend). Nie sprawdzono w tej rozmowie lokalnej bazy właściciela i nie uruchamiano na niej migracji.
 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
@@ -34,19 +34,36 @@ Aktualizacja dokumentacji: 2026-11-07. PR #8 z gałęzi `codex/receipt-ocr` zost
 - Weryfikacja: 69 testów backendu bez PostgreSQL przeszło (w tym SDK z mockowanym HTTP),
   Ruff i sprawdzenie formatowania przeszły. Testy wykonano na Pythonie 3.13.5.
 - Pierwszy szerszy przebieg miał błędy dwóch testów wymagających konfiguracji PostgreSQL;
-  nie uruchamiano bazy ani migracji. Pełna integracja PostgreSQL pozostaje do CI.
+  nie uruchamiano wtedy bazy ani migracji. Pełny przebieg z PostgreSQL jest w kontroli z 2026-11-11.
 - Nie wykonano płatnych wywołań, pomiarów jakości/kosztu ani weryfikacji lokalnej instalacji.
+
+## Kontrola jakości PR #9 (2026-11-11)
+
+Gałąź `qa/pr9-tests` powstała z `codex/anthropic-receipt-adapter` (`e34d006`). Nie wypychano jej do `main` ani do gałęzi PR. Kod produkcyjny adaptera nie był zmieniany.
+
+Środowisko tej kontroli nie jest komputerem właściciela i nie używa jego bazy. Python 3.13.18 (`uv sync --locked`, zgodnie z `backend/.python-version`). PostgreSQL 16.15 lokalnie, bo Docker i obraz `postgres:18` były niedostępne; testy utworzyły jednorazowe bazy `expense_tracker_test` i `expense_tracker_migration_test`. Node.js 22.23.4 zamiast 24 LTS z README.
+
+Wyniki, które faktycznie wykonano:
+
+- Backend `uv run --locked --python 3.13 pytest -q`: **171 passed, 1 skipped, 2 xfailed**, kod wyjścia 0. Pominięty test to płatny marker `live_anthropic`. Integracyjne testy PostgreSQL weszły w ten przebieg.
+- `ruff check .` i `ruff format --check .`: przeszły (`ruff format --check` zgłosił 51 plików już zgodnych).
+- Frontend na Node.js 22.23.4: `npm test` **22 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+
+Błąd adaptera, pokryty przez `xfail(strict=True)` w `backend/tests/test_anthropic_transport.py`: odpowiedź HTTP 200, która nie jest poprawnym JSON-em, nie staje się `ReceiptAnalysisError`. Bez nagłówka JSON SDK zwraca surowy tekst, a adapter rzuca `AttributeError`. Przy `Content-Type: application/json` parser SDK rzuca `json.JSONDecodeError`, którego `.doc` trzyma ciało odpowiedzi. Pozostałe sprawdzone ścieżki prawdziwego SDK i `httpx.MockTransport` przeszły, w tym odrzucenie kwot `12.5` i `12,50` bez arytmetyki float, jeden request przy 429/5xx/timeout oraz brak klucza API w publicznym wyjątku i w logach DEBUG. Log DEBUG SDK zawiera natomiast Base64 obrazu; nie wolno go włączać na prywatnych paragonach.
+
+Płatnego wywołania nie było. Właściciel może później uruchomić `backend/scripts/live_anthropic_receipts.py` albo `pytest -m live_anthropic` na własnych zdjęciach z `local_receipts/` (katalog jest w `.gitignore`). Polecenia PowerShell są w `backend/README.md`.
 
 ## Najbliższe kroki
 
 Szczegółowa kolejność, zadania i kryteria ukończenia: [Plan: Anthropic API → Render](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
-2. Przejrzeć i scalić etap 1: konfigurację Anthropic, adapter `ReceiptAnalyzer` i testy z mockami — bez zmian bazy i React.
+2. Przed scaleniem etapu 1 naprawić obsługę odpowiedzi HTTP 200, która nie jest poprawnym JSON-em (`AttributeError` albo `json.JSONDecodeError` zamiast `ReceiptAnalysisError`). Reszta adaptera z kontroli 2026-11-11 nie wymagała zmiany produkcyjnej.
 3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
 4. Sprawdzić jakość i koszt na zestawie polskich paragonów. Dopiero potem przygotować testowe wdrożenie Render z osobną bazą.
 
 ## Historia
+- 2026-11-11: kontrola PR #9 na gałęzi `qa/pr9-tests`. Pełne testy backendu z lokalnym PostgreSQL 16.15 (171 passed, 1 skipped, 2 xfailed), Ruff oraz frontend (22 testy, lint, format, build). Dwa xfail opisują błąd odpowiedzi HTTP 200, która nie jest JSON-em. Nie zmieniano kodu produkcyjnego ani bazy właściciela.
 - 2026-11-07: scalono PR #8 (OCR w przeglądarce, pozycje, zdjęcia, salda). Pozytywne CI dotyczy gałęzi PR; zapisano plan integracji Anthropic API i późniejszego hostingu Render. Brak zmian w używanej bazie w ramach tego działania.
 - 2026-11-06: dodano kategorie pozycji paragonu, ustawienie grupy i raportowanie według pozycji. Lokalnie przeszły 44 testy backendu bez PostgreSQL, 22 testy frontendu, Ruff, ESLint, Prettier i build. Sprawdzono syntetyczny obraz paragonu w Tesseract oraz SQL migracji offline. Pierwszy przebieg CI potwierdził testy zapisu i autoryzacji, a starsza asercja liczby kategorii wymagała aktualizacji.
 - 2026-11-06: dodano osobny formularz paragonu, lokalny OCR i migrację zapisu zdjęć. Przeszły 43 testy backendu bez PostgreSQL i 20 testów frontendu. W przeglądarce potwierdzono odczyt syntetycznego paragonu. Weryfikacja zapisu i pobierania na PostgreSQL pozostaje do CI.

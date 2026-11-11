@@ -33,3 +33,8 @@ dev = [
     "ruff>=0.17.1",
     "uvicorn>=0.54.0",
 ]
+
+[tool.pytest.ini_options]
+markers = [
+    "live_anthropic: calls the real Anthropic API for local receipt photos; skipped unless RUN_LIVE_ANTHROPIC=1",
+]

@@ -83,7 +83,15 @@ Zweryfikować lokalne repozytorium i aktywną bazę, zabezpieczyć dane, a nast�
 
 Dodano konfigurację, kontrakt, adapter i testy z mockami; szczegóły ustawień w
 `backend/README.md`. Model `claude-haiku-4-5` sprawdzono w aktualnej dokumentacji.
-69 testów bez PostgreSQL, Ruff i formatowanie przeszły. Nie wykonywano wywołań płatnych.
-Etap 0 pozostaje niezweryfikowany: środowisko chmurowe nie ma lokalnej instalacji ani
-używanej bazy właściciela. Nie zmieniano schematu i nie uruchamiano migracji.
-Następny zakres kodu: etap 2 (autoryzacja, endpoint, limity i bezpieczne błędy).
+Pierwsze sprawdzenie etapu 1 (2026-11-07): 69 testów bez PostgreSQL, Ruff i formatowanie
+przeszły. Nie wykonywano wtedy wywołań płatnych.
+
+Kontrola QA 2026-11-11 na gałęzi `qa/pr9-tests` (Python 3.13.18, lokalny PostgreSQL 16.15
+zamiast obrazu `postgres:18`, Node.js 22.23.4): pełne `pytest -q` dało 171 passed, 1 skipped,
+2 xfailed; Ruff i formatowanie przeszły; frontend 22 testy, lint, Prettier i build przeszły.
+Dwa xfail to błąd odpowiedzi HTTP 200, która nie jest JSON-em. Płatnego wywołania nie było.
+Skrypt `backend/scripts/live_anthropic_receipts.py` i marker `live_anthropic` pozwalają
+właścicielowi później sprawdzić własne zdjęcia z ignorowanego katalogu `local_receipts/`.
+Etap 0 na komputerze właściciela pozostaje niezweryfikowany. Nie zmieniano schematu.
+Następny zakres kodu: naprawa tego błędu odpowiedzi, potem etap 2 (autoryzacja, endpoint,
+limity i bezpieczne błędy).

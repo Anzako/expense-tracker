@@ -262,10 +262,48 @@ Obowiązują istniejące limity obrazu 10 MB / 25 MP i weryfikacja formatu JPG/P
 `RECEIPT_AI_MAX_TOKENS` 4096 (256–8192). SDK ma wyłączone automatyczne retry.
 Limit tokenów ogranicza generowanie; przerwana odpowiedź jest odrzucana. Adapter nie
 loguje zdjęcia, treści paragonu ani błędów dostawcy. Nie włączaj logowania debug SDK
-na prywatnych paragonach. Rate limiting i metryki należą do kolejnego etapu endpointu.
+na prywatnych paragonach: przy poziomie DEBUG SDK wypisuje treść żądania, w tym obraz
+w Base64. Klucz API nie wchodzi do tego wpisu. Rate limiting i metryki należą do
+kolejnego etapu endpointu.
 
-Testy `tests/test_receipt_analysis.py` używają syntetycznego obrazu i mocków API/HTTP;
-nie potrzebują klucza, bazy ani płatnych wywołań.
+Odpowiedź HTTP 200, która nie jest poprawnym JSON-em, nie jest jeszcze zamieniana na
+bezpieczny `ReceiptAnalysisError`. Bez nagłówka JSON SDK oddaje surowy tekst i adapter
+kończy się `AttributeError`. Przy `Content-Type: application/json` i uszkodzonej treści
+wychodzi `json.JSONDecodeError`, a pole `.doc` trzyma ciało odpowiedzi. Opisują to
+oczekiwane niepowodzenia w `tests/test_anthropic_transport.py`.
+
+Testy `tests/test_receipt_analysis.py` używają syntetycznego obrazu i mocków API/HTTP.
+`tests/test_anthropic_transport.py` puszcza prawdziwe SDK przez `httpx.MockTransport`.
+Żaden z tych testów nie potrzebuje klucza, bazy ani płatnych wywołań.
+
+### Sprawdzenie własnych zdjęć (płatne, domyślnie wyłączone)
+
+Katalog `local_receipts/` w głównym katalogu repozytorium jest w `.gitignore`. Włóż tam
+własne pliki JPG, PNG lub WebP i nie commituj ich. Skrypt tylko drukuje szkic (pozycje,
+grosze, sumę, ostrzeżenia). Nic nie zapisuje.
+
+Z głównego katalogu repozytorium, w PowerShell, utwórz `.env` tylko wtedy, gdy go nie ma.
+Ustaw w nim `RECEIPT_AI_PROVIDER=anthropic` i własny `ANTHROPIC_API_KEY`.
+
+```powershell
+New-Item -ItemType Directory -Force -Path local_receipts | Out-Null
+Set-Location backend
+uv sync --locked --python 3.14
+uv run --locked --python 3.14 python scripts/live_anthropic_receipts.py ..\local_receipts
+```
+
+Ten sam przebieg jako test z markerem. Bez `RUN_LIVE_ANTHROPIC=1` pytest go pomija,
+także przy `-m live_anthropic`.
+
+```powershell
+$env:RUN_LIVE_ANTHROPIC = "1"
+$env:RECEIPT_AI_PROVIDER = "anthropic"
+$env:ANTHROPIC_API_KEY = "wk-wlasny-klucz"
+$env:LIVE_RECEIPTS_DIR = "..\local_receipts"
+uv run --locked --python 3.14 pytest -q -m live_anthropic -s
+```
+
+Po sprawdzeniu usuń `$env:ANTHROPIC_API_KEY` z sesji, jeśli klucz ma zostać tylko w `.env`.
 
 Źródła: [modele](https://platform.claude.com/docs/en/about-claude/models/overview),
 [odpowiedzi strukturalne](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).
