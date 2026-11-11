@@ -41,3 +41,4 @@ local_receipts/
 *.log
 .tmp/
 temp/
+.neon

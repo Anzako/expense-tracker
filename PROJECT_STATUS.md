@@ -64,10 +64,14 @@ Płatnego wywołania nie było. Właściciel może później uruchomić `backend
 
 Szczegółowa kolejność, zadania i kryteria ukończenia: [Plan: Anthropic API → Render](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
+Przygotowano [testowe wdrożenie na Renderze z Neonem](backend/README.md#wdrożenie-testowe-na-renderze-z-neonem). Osobny punkt startowy serwuje zbudowany frontend i API pod wspólnym adresem. Testowy wariant korzysta z OCR w przeglądarce i osobnej bazy Neon. Lokalnie przeszły build frontendu, 22 testy frontendu, ESLint i Prettier. Potwierdzono import punktu startowego i obecność plików strony i modelu OCR. Uruchomienie na Renderze i test z telefonu nadal czekają na wykonanie.
+
+Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Alembic. Dla hostów Neon sprawdza certyfikat i nazwę hosta. Konfiguracja lokalna nadal może używać `POSTGRES_*`. Przeszło 14 testów konfiguracji oraz oba sprawdzenia Ruff. Odczyt kontrolny przed wdrożeniem potwierdził oba połączenia TLS z Neonem oraz brak tabel w schemacie `public` bazy docelowej. Generowanie pełnego SQL offline zatrzymało się na migracji `a91c4e7b2d58`, ponieważ odczytuje istniejące dane. Render wykona migracje w trybie online.
+
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
 2. Dodać filtry roku i miesiąca w historii wydatków.
 3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
-4. Sprawdzić jakość i koszt na zestawie polskich paragonów. Dopiero potem przygotować testowe wdrożenie Render z osobną bazą.
+4. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Test Rendera z OCR w przeglądarce można wykonać wcześniej z osobną bazą Neon.
 
 ## Historia
 - 2026-11-11: lista wydatków obsługuje starsze odpowiedzi API bez pola `items`. Na Node.js 24.20.0 przeszły 23 testy frontendu, lint, kontrola formatowania i build.
