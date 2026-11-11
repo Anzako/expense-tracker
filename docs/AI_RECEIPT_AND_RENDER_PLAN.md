@@ -1,6 +1,6 @@
 # Plan prac: Anthropic API, następnie Render
 
-Status: **zaplanowane**. Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
+Status: **etap 1 zaimplementowany do przeglądu; etapy 0 i 2–5 pozostają do wykonania**. Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
 
 ## Punkt wyjścia
 
@@ -77,3 +77,23 @@ Status: **zaplanowane**. Data decyzji: 2026-11-07. Właściciel projektu wybrał
 ## Pierwsze konkretne zadanie
 
 Zweryfikować lokalne repozytorium i aktywną bazę, zabezpieczyć dane, a następnie wykonać mały PR zawierający wyłącznie konfigurację Anthropic, interfejs `ReceiptAnalyzer`, adapter i testy z mockami — bez zmian schematu bazy i bez zmian w frontendzie.
+
+
+## Realizacja etapu 1 — 2026-11-07
+
+Dodano konfigurację, kontrakt, adapter i testy z mockami; szczegóły ustawień w
+`backend/README.md`. Model `claude-haiku-4-5` sprawdzono w aktualnej dokumentacji.
+Pierwsze sprawdzenie etapu 1 (2026-11-07): 69 testów bez PostgreSQL, Ruff i formatowanie
+przeszły. Nie wykonywano wtedy wywołań płatnych.
+
+Kontrola QA 2026-11-11 na gałęzi `qa/pr9-tests` (Python 3.13.18, lokalny PostgreSQL 16.15
+zamiast obrazu `postgres:18`, Node.js 22.23.4): pełne `pytest -q` dało 171 passed, 1 skipped,
+2 xfailed; Ruff i formatowanie przeszły; frontend 22 testy, lint, Prettier i build przeszły.
+Dwa xfail to błąd odpowiedzi HTTP 200, która nie jest JSON-em. Płatnego wywołania nie było.
+Skrypt `backend/scripts/live_anthropic_receipts.py` i marker `live_anthropic` pozwalają
+właścicielowi później sprawdzić własne zdjęcia z ignorowanego katalogu `local_receipts/`.
+Etap 0 na komputerze właściciela pozostaje niezweryfikowany. Nie zmieniano schematu.
+Poprawki PR #9 obsługują uszkodzoną odpowiedź HTTP 200, rozróżniają błędy dostawcy
+i sprawdzają limit Base64 przed wysyłką. Aktualny model domyślny i jego źródło
+opisuje [README backendu](../backend/README.md#opcjonalny-adapter-anthropic-etap-1).
+Następny zakres kodu to etap 2, obejmujący autoryzację, endpoint i limit wywołań.

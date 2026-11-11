@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=0.75,<1",
     "email-validator>=2.3",
     "fastapi>=0.146.0",
     "pillow>=13.0.0",
@@ -31,4 +32,9 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.1",
     "uvicorn>=0.54.0",
+]
+
+[tool.pytest.ini_options]
+markers = [
+    "live_anthropic: calls the real Anthropic API for local receipt photos; skipped unless RUN_LIVE_ANTHROPIC=1",
 ]

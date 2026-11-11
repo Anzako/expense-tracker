@@ -236,4 +236,80 @@ Po wykonaniu kopii używanej bazy uruchom `uv run alembic upgrade head` z katalo
 
 Po aktualizacji zależności wykonaj kopię skonfigurowanej bazy i zastosuj migrację `7f3e0b92a6c4` poleceniem `uv run alembic upgrade head` z katalogu backend. Zdjęcia wchodzą w skład kopii PostgreSQL. Migracja odmawia cofnięcia, jeśli tabela zawiera paragony.
 
-`POST /api/groups/{group_id}/expenses/with-receipt` przyjmuje wydatek, obraz w Base64 i opcjonalną listę `items` z zatwierdzonymi nazwami, groszami i kategoriami. Wydatek, obraz i pozycje zapisują się atomowo. `PUT` wydatku przyjmuje pozycje razem z aktualną wersją, a jawne `items: []` wybiera jedną kategorię całego paragonu. Właściciel zmienia domyślną kategoryzację nowych paragonów polem `receipt_item_categories_enabled` w ustawieniach grupy. `GET /api/groups/{group_id}/expenses/{expense_id}/receipt` udostępnia obraz aktywnym członkom właściwej grupy. Sam OCR odbywa się w przeglądarce.
+`POST /api/groups/{group_id}/expenses/with-receipt` przyjmuje wydatek, obraz w Base64 i opcjonalną listę `items` z zatwierdzonymi nazwami, groszami i kategoriami. Wydatek, obraz i pozycje zapisują się atomowo. `PUT` wydatku przyjmuje pozycje razem z aktualną wersją, a jawne `items: []` wybiera jedną kategorię całego paragonu. Właściciel zmienia domyślną kategoryzację nowych paragonów polem `receipt_item_categories_enabled` w ustawieniach grupy. `GET /api/groups/{group_id}/expenses/{expense_id}/receipt` udostępnia obraz aktywnym członkom właściwej grupy. Odczyt dostępny w interfejsie odbywa się w przeglądarce.
+
+
+## Opcjonalny adapter Anthropic (etap 1)
+
+Backend zawiera kontrakt `ReceiptAnalyzer`, schemat `ReceiptAnalysis` i asynchroniczny
+`AnthropicReceiptAnalyzer.analyze(image_base64)`. Nie ma jeszcze endpointu ani przycisku
+AI; adapter nie zapisuje danych. Domyślnie `RECEIPT_AI_PROVIDER=disabled`.
+
+Po `uv sync --locked` ustawienia backendu można skonfigurować w lokalnym `.env`:
+`RECEIPT_AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` i `ANTHROPIC_MODEL`.
+Klucz pozostaje wyłącznie w backendzie. Nie umieszczaj go w zmiennych Vite ani w Git.
+Domyślnie adapter używa `claude-haiku-5-5`. Zmienna `ANTHROPIC_MODEL` pozwala
+wybrać inny model obsługujący obraz i wymuszone wywołanie narzędzia.
+[Dokumentacja Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
+
+Adapter używa Messages API z obrazem i wymuszonym narzędziem `receipt_draft`, następnie
+waliduje jego argumenty przez Pydantic. Nie wykonuje narzędzi z odpowiedzi modelu.
+Niepewne dane pozostają `null`, kwoty muszą być całkowitymi groszami, ilości są tekstem
+dziesiętnym. Kwota pozycji jest po rabacie; rabatu informacyjnego nie odejmujemy drugi raz.
+Suma znanych kwot ponad sumą paragonu oraz każda różnica przy komplecie kwot dają
+ostrzeżenie. Jeśli brakuje danych do rozstrzygnięcia, szkic zawiera ostrzeżenie o brakach.
+Wynik wymaga sprawdzenia i potwierdzenia.
+
+Przed wysłaniem adapter sprawdza limit Claude API wynoszący 10 MB po zakodowaniu
+obrazu w Base64. Stosuje też wspólną walidację obrazu, w tym limit 25 MP i formaty
+JPG, PNG i WebP. [Limity obrazów Claude API](https://platform.claude.com/docs/en/build-with-claude/vision).
+`RECEIPT_AI_TIMEOUT_SECONDS` domyślnie wynosi 30 (1–120), a
+`RECEIPT_AI_MAX_TOKENS` 4096 (256–8192). SDK ma wyłączone automatyczne retry.
+Limit tokenów ogranicza generowanie; przerwana odpowiedź jest odrzucana. Adapter nie
+loguje zdjęcia, treści paragonu ani błędów dostawcy. Nie włączaj logowania debug SDK
+na prywatnych paragonach: przy poziomie DEBUG SDK wypisuje treść żądania, w tym obraz
+w Base64. Klucz API nie wchodzi do tego wpisu. Rate limiting i metryki należą do
+kolejnego etapu endpointu.
+
+Adapter zamienia błędy dostawcy na `ReceiptAnalysisError` z kodem i krótkim polskim
+komunikatem. Kody rozróżniają autoryzację (`provider_auth`), odrzucone żądanie
+(`provider_bad_request`), zbyt duży obraz (`image_too_large`), limit zapytań
+(`provider_rate_limit`), chwilową niedostępność (`provider_unavailable`) i uszkodzoną
+odpowiedź (`provider_invalid_response`). Uszkodzona odpowiedź HTTP 200 jest odrzucana
+bez dołączania jej treści do wyjątku.
+
+Testy `tests/test_receipt_analysis.py` używają syntetycznego obrazu i mocków API/HTTP.
+`tests/test_anthropic_transport.py` puszcza prawdziwe SDK przez `httpx.MockTransport`.
+Żaden z tych testów nie potrzebuje klucza, bazy ani płatnych wywołań.
+
+### Sprawdzenie własnych zdjęć (płatne, domyślnie wyłączone)
+
+Katalog `local_receipts/` w głównym katalogu repozytorium jest w `.gitignore`. Włóż tam
+własne pliki JPG, PNG lub WebP i nie commituj ich. Skrypt tylko drukuje szkic (pozycje,
+grosze, sumę, ostrzeżenia). Nic nie zapisuje.
+
+Z głównego katalogu repozytorium, w PowerShell, utwórz `.env` tylko wtedy, gdy go nie ma.
+Ustaw w nim `RECEIPT_AI_PROVIDER=anthropic` i własny `ANTHROPIC_API_KEY`.
+
+```powershell
+New-Item -ItemType Directory -Force -Path local_receipts | Out-Null
+Set-Location backend
+uv sync --locked --python 3.14
+uv run --locked --python 3.14 python scripts/live_anthropic_receipts.py ..\local_receipts
+```
+
+Ten sam przebieg jako test z markerem. Bez `RUN_LIVE_ANTHROPIC=1` pytest go pomija,
+także przy `-m live_anthropic`.
+
+```powershell
+$env:RUN_LIVE_ANTHROPIC = "1"
+$env:RECEIPT_AI_PROVIDER = "anthropic"
+$env:ANTHROPIC_API_KEY = "wk-wlasny-klucz"
+$env:LIVE_RECEIPTS_DIR = "..\local_receipts"
+uv run --locked --python 3.14 pytest -q -m live_anthropic -s
+```
+
+Po sprawdzeniu usuń `$env:ANTHROPIC_API_KEY` z sesji, jeśli klucz ma zostać tylko w `.env`.
+
+Źródła: [modele](https://platform.claude.com/docs/en/about-claude/models/overview),
+[odpowiedzi strukturalne](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).

@@ -12,15 +12,15 @@ Priorytetem jest baza danych i lokalny odczyt paragonów, aby użytkownik mógł
 
 ## 2. Środowisko i dostęp z telefonu
 
-- Pierwsza wersja działa lokalnie, bez płatnych usług OCR/AI.
-- Backend, PostgreSQL, przechowywanie zdjęć i odczyt paragonów działają na komputerze użytkownika.
+- Pierwsza wersja działa lokalnie i domyślnie używa bezpłatnego OCR w przeglądarce. Opcjonalna analiza przez płatne API Anthropic jest domyślnie wyłączona.
+- Backend, PostgreSQL, przechowywanie zdjęć i lokalny odczyt paragonów działają na komputerze użytkownika.
 - Interfejs jest responsywną aplikacją przeglądarkową, dostępną z telefonu.
 - Telefon i komputer znajdują się w tej samej sieci Wi-Fi. Komputer musi być włączony, a usługi uruchomione.
 - Użytkownik może zrobić zdjęcie przy dodawaniu paragonu lub wybrać istniejące zdjęcie, zależnie od możliwości przeglądarki telefonu.
 - Pierwszy zakres nie obejmuje publicznego hostingu ani dostępu spoza tej sieci. Wspólne Wi-Fi nie zastępuje logowania ani autoryzacji.
 - Obecny OCR Tesseract.js działa lokalnie w przeglądarce, bez wysyłania zdjęć do dostawcy AI.
 
-**Nowy kierunek prac (2026-11-07):** Po lokalnym OCR dodajemy *opcjonalną* analizę zdjęcia przez Anthropic API w backendzie, dopiero po świadomym kliknięciu przez użytkownika i poinformowaniu o wysłaniu obrazu do zewnętrznego dostawcy. Dotychczasowy odczyt lokalny i ręczne wprowadzanie pozostają dostępne. Wynik AI jest wyłącznie edytowalną propozycją i nie może automatycznie zapisać ani zatwierdzić wydatku. Po przetestowaniu jakości i kosztów planowane jest udostępnienie aplikacji przez HTTPS na Render; szczegółowy plan: [AI_RECEIPT_AND_RENDER_PLAN.md](docs/AI_RECEIPT_AND_RENDER_PLAN.md). Wymaga to osobnego sprawdzenia zasad prywatności, retencji i konfiguracji produkcyjnej.
+Po włączeniu analizy przez Anthropic w konfiguracji backendu zdjęcie trafi do zewnętrznej usługi tylko na wyraźne żądanie użytkownika, po poinformowaniu go o wysyłce. Lokalny OCR i ręczne wprowadzanie są dostępne niezależnie od tej opcji. Etap 1 zawiera adapter backendu i testy z zamockowanym HTTP. Udostępnienie analizy w API aplikacji i interfejsie jest częścią etapu 2. Szczegóły obejmujące prywatność, retencję oraz późniejsze udostępnienie aplikacji przez HTTPS na Render opisuje [plan wdrożenia](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
 ## 3. Grupy, konta i uczestnicy
 
@@ -81,7 +81,7 @@ Docelowy przebieg:
 7. Aplikacja pokazuje podział, rabaty i końcowe udziały osób oraz weryfikuje zgodność sum.
 8. Użytkownik potwierdza zapis wydatku. Dopiero zatwierdzony wydatek wpływa na salda.
 
-Wynik OCR jest propozycją do sprawdzenia. Nigdy nie zapisujemy go automatycznie jako zatwierdzonego wydatku i nie uzupełniamy po cichu nieodczytanych danych wymyślonymi wartościami. Niepełny lub niespójny odczyt wymaga poprawienia; sposób przechowywania szkicu i zdjęcia przed zatwierdzeniem zostanie ustalony technicznie. Potwierdzenie użytkownika jest wymagane dla zapisu wyniku jako wydatku.
+Wynik lokalnego OCR i opcjonalnej analizy Anthropic zawsze jest edytowalnym szkicem do sprawdzenia i potwierdzenia. Nieodczytane dane pozostają puste, a niepełny lub niespójny odczyt wymaga poprawienia. Zapis jako wydatek wymaga potwierdzenia użytkownika.
 
 Potrzebne jest także ręczne dodawanie i poprawianie wydatków oraz produktów — zdjęcie nie jest warunkiem skorzystania z podziału kosztów.
 

@@ -33,6 +33,10 @@ Desktop.ini
 uploads/
 receipts/
 
+# Private receipt photos for the optional live Anthropic check.
+# Never commit this folder or its images.
+local_receipts/
+
 # Test and temporary files
 *.log
 .tmp/

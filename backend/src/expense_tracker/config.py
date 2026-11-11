@@ -1,6 +1,7 @@
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
@@ -28,3 +29,18 @@ class Settings(BaseSettings):
         "http://127.0.0.1:8000",
         "http://localhost:8000",
     ]
+
+    receipt_ai_provider: Literal["disabled", "anthropic"] = "disabled"
+    anthropic_api_key: SecretStr | None = Field(default=None, repr=False)
+    anthropic_model: str = Field(default="claude-haiku-5-5", min_length=1)
+    receipt_ai_timeout_seconds: int = Field(default=30, ge=1, le=120)
+    receipt_ai_max_tokens: int = Field(default=4096, ge=256, le=8192)
+
+    @model_validator(mode="after")
+    def validate_receipt_ai(self) -> "Settings":
+        if self.receipt_ai_provider == "anthropic" and (
+            self.anthropic_api_key is None
+            or not self.anthropic_api_key.get_secret_value().strip()
+        ):
+            raise ValueError("Anthropic wymaga ustawienia ANTHROPIC_API_KEY.")
+        return self
