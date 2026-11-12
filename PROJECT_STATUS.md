@@ -65,11 +65,13 @@ Płatnego wywołania nie było. Właściciel może później uruchomić `backend
 Szczegółowa kolejność, zadania i kryteria ukończenia: [Plan: Anthropic API → Render](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
-2. Zweryfikować pełny przebieg CI dla poprawek PR #9.
+2. Dodać filtry roku i miesiąca w historii wydatków.
 3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
 4. Sprawdzić jakość i koszt na zestawie polskich paragonów. Dopiero potem przygotować testowe wdrożenie Render z osobną bazą.
 
 ## Historia
+- 2026-11-11: lista wydatków obsługuje starsze odpowiedzi API bez pola `items`. Na Node.js 24.20.0 przeszły 23 testy frontendu, lint, kontrola formatowania i build.
+- 2026-11-11: PR #9 scalono do `main` (`9c58e06`). CI PR-u z PostgreSQL 18 zaliczyło 182 testy backendu i 22 frontendu. Płatny test był pominięty.
 - 2026-11-11: kontrola PR #9 na gałęzi `qa/pr9-tests`. Pełne testy backendu z lokalnym PostgreSQL 16.15 (171 passed, 1 skipped, 2 xfailed), Ruff oraz frontend (22 testy, lint, format, build). Dwa xfail opisują błąd odpowiedzi HTTP 200, która nie jest JSON-em. Nie zmieniano kodu produkcyjnego ani bazy właściciela.
 - 2026-11-07: scalono PR #8 (OCR w przeglądarce, pozycje, zdjęcia, salda). Pozytywne CI dotyczy gałęzi PR; zapisano plan integracji Anthropic API i późniejszego hostingu Render. Brak zmian w używanej bazie w ramach tego działania.
 - 2026-11-06: dodano kategorie pozycji paragonu, ustawienie grupy i raportowanie według pozycji. Lokalnie przeszły 44 testy backendu bez PostgreSQL, 22 testy frontendu, Ruff, ESLint, Prettier i build. Sprawdzono syntetyczny obraz paragonu w Tesseract oraz SQL migracji offline. Pierwszy przebieg CI potwierdził testy zapisu i autoryzacji, a starsza asercja liczby kategorii wymagała aktualizacji.

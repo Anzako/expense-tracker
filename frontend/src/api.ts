@@ -212,12 +212,18 @@ export function retireParticipant(
   );
 }
 
-export function listExpenses(
+export async function listExpenses(
   groupId: string,
   month: string,
 ): Promise<ExpenseRecord[]> {
   const params = new URLSearchParams({ month });
-  return request(`/api/groups/${groupId}/expenses?${params}`);
+  const expenses = await request<
+    (Omit<ExpenseRecord, "items"> & { items?: ReceiptItem[] })[]
+  >(`/api/groups/${groupId}/expenses?${params}`);
+  return expenses.map((expense) => ({
+    ...expense,
+    items: expense.items ?? [],
+  }));
 }
 
 export function createExpense(
