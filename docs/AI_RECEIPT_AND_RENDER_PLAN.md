@@ -1,6 +1,6 @@
 # Plan prac: Anthropic API, następnie Render
 
-Status: **etap 1 zaimplementowany do przeglądu; etapy 0 i 2–5 pozostają do wykonania**. Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
+Status: **etap 1 jest w `main`. 11 listopada 2026 r. zapisano testowe wdrożenie OCR w przeglądarce na Renderze z osobną bazą Neon (gałąź `codex/render-neon`); instrukcja jest w `backend/README.md`. Etapy 0 oraz 2–4 pozostają do wykonania, podobnie jak konto testowe i zapis paragonu z telefonu na tym wdrożeniu.** Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
 
 ## Punkt wyjścia
 
@@ -63,6 +63,8 @@ Status: **etap 1 zaimplementowany do przeglądu; etapy 0 i 2–5 pozostają do w
 3. Skonfigurować w panelu hostingu sekrety Anthropic, produkcyjne ciasteczka sesyjne, dozwolone originy, HTTPS, kopie zapasowe, monitoring i limity wydatków.
 4. Przed publikacją danych produkcyjnych ocenić przeniesienie zdjęć z PostgreSQL BYTEA do prywatnego magazynu obiektowego (np. R2), bo obrazy szybko zużywają miejsce w małej bazie. Migrację planować oddzielnie, bez utraty starych plików.
 5. Przetestować logowanie i uprawnienia między grupami, przesyłanie zdjęcia, odczyt AI, zapis, ponowne otwarcie oraz działanie z telefonu poza Wi-Fi.
+
+11 listopada 2026 r. uruchomiono wcześniejszy wariant tego etapu: statyczny frontend i API pod jednym adresem HTTPS, baza Neon oraz originy ze zmiennej `AUTH_ALLOWED_ORIGINS`. Nie obejmuje on jeszcze analizy Anthropic, kopii zapasowych ani pełnego sprawdzenia z telefonu.
 
 **Gotowe, gdy:** testowa aplikacja działa przez publiczny HTTPS, a lokalna instalacja i jej dane pozostają nietknięte.
 

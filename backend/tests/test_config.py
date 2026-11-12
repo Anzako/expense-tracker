@@ -14,6 +14,7 @@ def isolate_settings_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         if name.lower().startswith("postgres_") or name.lower() in {
             "database_url",
             "database_url_unpooled",
+            "auth_allowed_origins",
         }:
             monkeypatch.delenv(name)
 
@@ -49,6 +50,22 @@ def test_neon_urls_select_runtime_and_migration_connections(
         "sslmode": "verify-full",
         "channel_binding": "require",
     }
+
+
+def test_render_origin_is_allowed_only_through_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", "test-password")
+    defaults = Settings(_env_file=None)
+    assert all("onrender.com" not in origin for origin in defaults.auth_allowed_origins)
+
+    monkeypatch.setenv(
+        "AUTH_ALLOWED_ORIGINS",
+        '["https://app.example.onrender.com"]',
+    )
+    settings = Settings(_env_file=None)
+
+    assert settings.auth_allowed_origins == ["https://app.example.onrender.com"]
 
 
 def test_invalid_connection_string_error_hides_secret() -> None:

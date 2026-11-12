@@ -1,6 +1,12 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-11. PR #8 z gałęzi `codex/receipt-ocr` został scalony do `main` jako commit `0206711294be0bf381a5995c7038a6ed2ae821c7`. CI PR #8 zakończyło się sukcesem (backend i frontend). Nie sprawdzono w tej rozmowie lokalnej bazy właściciela i nie uruchamiano na niej migracji.
+Aktualizacja dokumentacji: 2026-11-12. Kod testowego wdrożenia Render z Neonem z gałęzi `codex/render-neon` (commity `8440857` i `f7c9354`, oparte na `9c58e06`) jest przeniesiony na aktualny `main` (`6114638`). Nie ruszano lokalnej bazy właściciela i nie dodawano rewizji Alembic.
+
+Weryfikacja tego przeniesienia, na jednorazowym PostgreSQL 16.15 (Docker i obraz PostgreSQL 18 były niedostępne; to nie jest baza właściciela). Python 3.13.16 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
+
+- `uv run --locked --python 3.13 ruff check .` i `ruff format --check .`: przeszły (format: 52 pliki już zgodne).
+- `uv run --locked --python 3.13 pytest -q`: **185 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
+- Frontend: `npm test` **23 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
@@ -12,6 +18,7 @@ Aktualizacja dokumentacji: 2026-11-11. PR #8 z gałęzi `codex/receipt-ocr` zost
 - Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy.
 - „Dodaj z paragonu” odczytuje polski tekst w przeglądarce i proponuje sumę, datę i kategorie produktów. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
 - Rozdzielanie kosztów produktów między osoby, automatyczne rozliczanie rabatów ogólnych, rejestrowanie spłat i synchronizacja offline pozostają do wdrożenia.
+- `backend/src/expense_tracker/render_app.py` serwuje zbudowany `frontend/dist` pod tym samym adresem co API. Aplikacja może połączyć się przez `DATABASE_URL` (pula), a Alembic przez `DATABASE_URL_UNPOOLED`. Dla hostów `*.neon.tech` wymuszane jest `sslmode=verify-full`. Lokalna konfiguracja `POSTGRES_*` zostaje. Adres usługi Render wchodzi do istniejącej listy `AUTH_ALLOWED_ORIGINS` ze zmiennej środowiska; w kodzie nie ma na sztywno nazwy hosta.
 
 ## Ważne rozbieżności dokumentacji
 - Poprzednia wersja tego pliku (2026-11-04) twierdziła, że konta nie istnieją; na aktualnej gałęzi są już zaimplementowane mechanizmy kont, sesji i członkostwa.
@@ -71,10 +78,12 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
 2. Dodać filtry roku i miesiąca w historii wydatków.
 3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
-4. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Test Rendera z OCR w przeglądarce można wykonać wcześniej z osobną bazą Neon.
+4. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu.
 
 ## Historia
+- 2026-11-12: przeniesiono wdrożenie Render/Neon na aktualny `main`. Pytest z PostgreSQL 16.15: 185 passed, 1 skipped (płatny test). Ruff przeszedł (52 pliki). Frontend na Node.js 22.23.4: 23 testy, lint, format i build. Płatnego wywołania nie było.
 - 2026-11-11: lista wydatków obsługuje starsze odpowiedzi API bez pola `items`. Na Node.js 24.20.0 przeszły 23 testy frontendu, lint, kontrola formatowania i build.
+- 2026-11-11: uruchomiono [Expense Tracker na Renderze](https://expense-tracker-anzako.onrender.com) na planie Free we Frankfurcie z gałęzi `codex/render-neon` (commit `8440857`). Frontend i API mają wspólny adres HTTPS, a baza działa w Neon. Strona główna, `/health` i model OCR odpowiedziały HTTP 200. Próba logowania z nieprawidłowymi danymi zwróciła HTTP 401. Do sprawdzenia pozostaje założenie konta i zapis przykładowego paragonu z telefonu.
 - 2026-11-11: PR #9 scalono do `main` (`9c58e06`). CI PR-u z PostgreSQL 18 zaliczyło 182 testy backendu i 22 frontendu. Płatny test był pominięty.
 - 2026-11-11: kontrola PR #9 na gałęzi `qa/pr9-tests`. Pełne testy backendu z lokalnym PostgreSQL 16.15 (171 passed, 1 skipped, 2 xfailed), Ruff oraz frontend (22 testy, lint, format, build). Dwa xfail opisują błąd odpowiedzi HTTP 200, która nie jest JSON-em. Nie zmieniano kodu produkcyjnego ani bazy właściciela.
 - 2026-11-07: scalono PR #8 (OCR w przeglądarce, pozycje, zdjęcia, salda). Pozytywne CI dotyczy gałęzi PR; zapisano plan integracji Anthropic API i późniejszego hostingu Render. Brak zmian w używanej bazie w ramach tego działania.
