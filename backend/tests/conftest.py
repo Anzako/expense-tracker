@@ -80,6 +80,10 @@ def truncate_expenses(engine: Engine) -> None:
 @pytest.fixture(scope="session")
 def database_ready() -> Iterator[Settings]:
     admin = Settings()
+    if admin.database_url is not None:
+        pytest.fail(
+            "Testy integracyjne wymagają osobnej bazy testowej skonfigurowanej przez POSTGRES_*."
+        )
     ensure_database(admin, TEST_DATABASE)
     keys = {
         "POSTGRES_HOST": admin.postgres_host,

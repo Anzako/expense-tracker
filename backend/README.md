@@ -313,3 +313,41 @@ Po sprawdzeniu usuń `$env:ANTHROPIC_API_KEY` z sesji, jeśli klucz ma zostać t
 
 Źródła: [modele](https://platform.claude.com/docs/en/about-claude/models/overview),
 [odpowiedzi strukturalne](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).
+
+## Wdrożenie testowe na Renderze z Neonem
+
+1. W [Neon Console](https://console.neon.tech/) wybierz projekt Free. W **Connect** skopiuj oba adresy dla tej samej gałęzi, bazy i roli. Użyj adresu z włączonym **Connection pooling** dla aplikacji i adresu bez puli dla migracji. Lokalny `.env` jest przeznaczony dla lokalnej bazy. Adresy Neon można pobrać do ignorowanego przez Git pliku `.env.render` poleceniem `neon env pull --service postgres --file .env.render` po połączeniu CLI z projektem.
+2. Opublikuj na GitHubie gałąź zawierającą `backend/src/expense_tracker/render_app.py`. W [Render Dashboard](https://dashboard.render.com/) wybierz **New → Web Service**, połącz repozytorium i wybierz tę gałąź. Ustaw **Runtime** na **Python 3**, **Region** na **Frankfurt**, **Instance Type** na **Free**, a **Health Check Path** na `/health`. Pole **Root Directory** zostaw puste, ponieważ kompilacja korzysta z `frontend` i `backend`.
+3. Ustaw **Build Command** i **Start Command** zgodnie z poniższymi poleceniami.
+
+**Build Command**
+
+```bash
+python -m pip install uv==0.13.1 && npm --prefix frontend ci --include=dev && npm --prefix frontend run build && cd backend && uv sync --locked
+```
+
+**Start Command**
+
+```bash
+cd backend && export AUTH_ALLOWED_ORIGINS="[\"${RENDER_EXTERNAL_URL:?}\"]" && uv run --locked --no-sync alembic upgrade head && exec uv run --locked --no-sync uvicorn expense_tracker.render_app:app --host 0.0.0.0 --port "$PORT" --workers 1 --proxy-headers
+```
+
+4. W **Environment Variables** ustaw poniższe wartości. Adresy zawierają hasło, więc wklej je bezpośrednio do panelu Render.
+
+| Zmienna | Wartość |
+| --- | --- |
+| `PYTHON_VERSION` | `3.13.15` |
+| `NODE_VERSION` | `24.20.0` |
+| `DATABASE_URL` | Adres połączenia z pulą z Neon |
+| `DATABASE_URL_UNPOOLED` | Bezpośredni adres połączenia z Neon używany przez Alembic |
+| `PGSSLROOTCERT` | `/etc/ssl/certs/ca-certificates.crt` |
+| `SESSION_COOKIE_SECURE` | `true` |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` |
+
+Przy tworzeniu usługi z Render CLI można przekazać `.env.render` jako plik sekretów przez `--secret-file expense-db.env:.env.render`. Wtedy w **Start Command** dodaj `--env-file /etc/secrets/expense-db.env` po każdym `uv run --locked --no-sync`. Pozostałe zmienne ustaw jak w tabeli.
+
+Backend wymusza weryfikację certyfikatu i nazwy hosta Neon (`sslmode=verify-full`). Render udostępnia `RENDER_EXTERNAL_URL` i `PORT`. Nazwa hosta usługi nie jest zapisana w kodzie. Dozwolone źródło ustawiasz istniejącą zmienną `AUTH_ALLOWED_ORIGINS` — listą JSON dokładnych adresów, tak samo jak przy dostępie z telefonu. Polecenie startowe podstawia pod nią `RENDER_EXTERNAL_URL`, więc przeglądarka otwarta pod adresem usługi może wysyłać żądania zmieniające dane. To samo polecenie uruchamia migracje przed aplikacją, ponieważ Free nie oferuje osobnego polecenia pre-deploy. Po pierwszym uruchomieniu Alembic sprawdza aktualną rewizję przy kolejnych startach. Przed wdrożeniem przyszłych zmian schematu na bazę z danymi sprawdź jej kopię zapasową. Domyślnie działa OCR w przeglądarce.
+
+5. Kliknij **Deploy Web Service**. Po wdrożeniu otwórz `/health` pod adresem usługi. Oczekiwany wynik to `{"status":"ok"}`. Otwórz stronę główną na telefonie, załóż konto testowe, zaloguj się i zapisz wydatek z przykładowym paragonem. Otwórz zdjęcie przy wydatku po odświeżeniu strony. Jeśli `/health` działa, a logowanie zwraca błąd wymagający HTTPS, sprawdź adres proxy z logów Rendera i ustaw `FORWARDED_ALLOW_IPS` dla rzeczywistej sieci proxy.
+
+[Wdrożenie na Renderze](https://render.com/docs/your-first-deploy) · [TLS w PostgreSQL](https://www.postgresql.org/docs/current/libpq-ssl.html) · [Nagłówki proxy w Uvicorn](https://uvicorn.dev/deployment/#proxies-and-forwarded-headers)

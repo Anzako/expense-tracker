@@ -15,7 +15,7 @@ target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    engine = create_database_engine(Settings())
+    engine = create_database_engine(Settings(), unpooled=True)
 
     try:
         context.configure(
@@ -32,7 +32,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    engine = create_database_engine(Settings())
+    engine = create_database_engine(Settings(), unpooled=True)
 
     try:
         with engine.connect() as connection:
