@@ -242,8 +242,8 @@ Po aktualizacji zależności wykonaj kopię skonfigurowanej bazy i zastosuj migr
 ## Opcjonalny adapter Anthropic (etap 1)
 
 Backend zawiera kontrakt `ReceiptAnalyzer`, schemat `ReceiptAnalysis` i asynchroniczny
-`AnthropicReceiptAnalyzer.analyze(image_base64)`. Nie ma jeszcze endpointu ani przycisku
-AI; adapter nie zapisuje danych. Domyślnie `RECEIPT_AI_PROVIDER=disabled`.
+`AnthropicReceiptAnalyzer.analyze(image_base64)`. Domyślnie `RECEIPT_AI_PROVIDER=disabled`.
+Analiza w aplikacji jest opisana niżej i też nic nie zapisuje, dopóki użytkownik nie zatwierdzi formularza.
 
 Po `uv sync --locked` ustawienia backendu można skonfigurować w lokalnym `.env`:
 `RECEIPT_AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` i `ANTHROPIC_MODEL`.
@@ -277,6 +277,48 @@ komunikatem. Kody rozróżniają autoryzację (`provider_auth`), odrzucone żąd
 (`provider_rate_limit`), chwilową niedostępność (`provider_unavailable`) i uszkodzoną
 odpowiedź (`provider_invalid_response`). Uszkodzona odpowiedź HTTP 200 jest odrzucana
 bez dołączania jej treści do wyjątku.
+
+### Analiza w API i formularzu
+
+`GET /api/capabilities` zwraca `{"receipt_ai_enabled": true}` tylko wtedy, gdy
+`RECEIPT_AI_PROVIDER=anthropic` i `ANTHROPIC_API_KEY` jest ustawiony. W przeciwnym razie
+pole ma wartość `false`, a przycisk „Odczytaj przez AI” w formularzu „Dodaj z paragonu”
+jest wyłączony. Lokalny odczyt w przeglądarce działa niezależnie.
+
+`POST /api/groups/{group_id}/receipts/analyze` przyjmuje zalogowanego członka grupy
+(osoba spoza grupy dostaje 404, jak przy innych ścieżkach grupy) oraz plik `image`
+w formularzu multipart. Wymaga nagłówka `X-CSRF-Protection: 1`. Odpowiedź to szkic:
+`title`, `merchant`, `purchase_date`, `total_minor`, `items` (`name`, `amount_minor`,
+`suggested_category`) i `warnings`. Kwoty są całkowitymi groszami. Ta ścieżka nie wywołuje
+`commit` i nie tworzy wydatku, paragonu ani pozycji. Zapis nadal odbywa się przez
+`POST .../expenses/with-receipt` po zatwierdzeniu formularza.
+
+Przed wywołaniem modelu serwer zmniejsza duży obraz biblioteką Pillow, której i tak używa
+do sprawdzenia formatu, 10 MB i 25 MP. Kopia do analizy ma dłuższy bok do 1600 px i mieści
+się w limicie 10 MB Base64. Oryginał nie jest zapisywany przez ten endpoint. Plik większy
+niż 10 MB przeglądarka zmniejsza, zanim wstawi go do formularza. Do odczytu pola pliku
+FastAPI potrzebuje pakietu `python-multipart`; nie dodawano innej biblioteki graficznej.
+
+Każdy użytkownik ma limit 8 analiz na minutę (429, „Zbyt wiele analiz paragonów…”).
+Osobno mapowane są komunikaty dostawcy: wyłączenie i niedostępność 503, limit dostawcy 429,
+za duży obraz 413, niepoprawny obraz 422, niepoprawny szkic 502. Prompt i filtr po odpowiedzi
+usuwają z pozycji nagłówek w rodzaju „PARAGON FISKALNY”, NIP oraz nazwę sklepu, gdy stanowi
+całą pozycję. Brakujące kwoty zostają puste. Różnica sum jest ostrzeżeniem, nie poprawką.
+
+Log informacji może zawierać liczby tokenów (`receipt_ai_tokens`). Nie zawiera obrazu,
+treści paragonu ani klucza. SDK nadal nie ponawia żądań (`max_retries=0`).
+
+Aby włączyć odczyt na swoim komputerze, dopisz do lokalnego `.env` (plik jest w
+`.gitignore`; nie commituj go):
+
+```text
+RECEIPT_AI_PROVIDER=anthropic
+ANTHROPIC_API_KEY=wk-wlasny-klucz
+ANTHROPIC_MODEL=claude-haiku-5-5
+```
+
+Uruchom backend ponownie. Puste `ANTHROPIC_API_KEY` przy włączonym dostawcy zatrzymuje
+start aplikacji. Na Renderze te same zmienne ustawia się w panelu hostingu, nie w Git.
 
 Testy `tests/test_receipt_analysis.py` używają syntetycznego obrazu i mocków API/HTTP.
 `tests/test_anthropic_transport.py` puszcza prawdziwe SDK przez `httpx.MockTransport`.

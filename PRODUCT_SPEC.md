@@ -20,7 +20,7 @@ Priorytetem jest baza danych i lokalny odczyt paragonów, aby użytkownik mógł
 - Pierwszy zakres nie obejmuje publicznego hostingu ani dostępu spoza tej sieci. Wspólne Wi-Fi nie zastępuje logowania ani autoryzacji.
 - Obecny OCR Tesseract.js działa lokalnie w przeglądarce, bez wysyłania zdjęć do dostawcy AI.
 
-Po włączeniu analizy przez Anthropic w konfiguracji backendu zdjęcie trafi do zewnętrznej usługi tylko na wyraźne żądanie użytkownika, po poinformowaniu go o wysyłce. Lokalny OCR i ręczne wprowadzanie są dostępne niezależnie od tej opcji. Etap 1 zawiera adapter backendu i testy z zamockowanym HTTP. Udostępnienie analizy w API aplikacji i interfejsie jest częścią etapu 2. Szczegóły obejmujące prywatność, retencję oraz późniejsze udostępnienie aplikacji przez HTTPS na Render opisuje [plan wdrożenia](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
+Po włączeniu analizy przez Anthropic w konfiguracji backendu zdjęcie trafia do zewnętrznej usługi tylko po kliknięciu „Odczytaj przez AI”, obok lokalnego „Odczytaj paragon”. Formularz informuje, że zdjęcie zostanie wysłane. Wynik jest edytowalnym szkicem; wydatek, zdjęcie i pozycje zapisują się dopiero po zatwierdzeniu. Domyślnie analiza jest wyłączona. Szczegóły obejmujące prywatność, retencję oraz późniejsze udostępnienie aplikacji przez HTTPS na Render opisuje [plan wdrożenia](docs/AI_RECEIPT_AND_RENDER_PLAN.md).
 
 ## 3. Grupy, konta i uczestnicy
 
@@ -68,7 +68,7 @@ Przykład: autor płaci 100 zł za zakupy, w tym produkt za 30 zł wyłącznie d
 
 ## 6. Dodawanie i odczytywanie paragonu
 
-Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie. Rozpoznaną sumę, datę i pozycje można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Kwota nadal dzieli się na poziomie całego wydatku.
+Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie albo, gdy serwer ma włączone Anthropic, przyciskiem „Odczytaj przez AI”. Rozpoznaną sumę, datę i pozycje można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Kwota nadal dzieli się na poziomie całego wydatku.
 
 Docelowy przebieg:
 

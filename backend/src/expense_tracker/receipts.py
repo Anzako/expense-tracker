@@ -18,22 +18,37 @@ MAX_REQUEST_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 256 * 1024
 FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 
 
-def decode_image(encoded: str) -> tuple[bytes, str]:
+def load_image(content: bytes) -> tuple[Image.Image, str]:
+    """Validate receipt bytes and return a loaded copy. Does not store anything."""
+    if not 0 < len(content) <= MAX_IMAGE_BYTES:
+        raise InvalidData("Zdjęcie musi mieć najwyżej 10 MB.")
     try:
-        content = b64decode(encoded, validate=True)
-        if not 0 < len(content) <= MAX_IMAGE_BYTES:
-            raise InvalidData("Zdjęcie musi mieć najwyżej 10 MB.")
         with Image.open(BytesIO(content), formats=list(FORMATS)) as image:
             if (
                 image.width * image.height > 25_000_000
                 or getattr(image, "n_frames", 1) != 1
             ):
                 raise InvalidData("Wybierz pojedynczy obraz o rozdzielczości do 25 MP.")
-            mime_type = FORMATS[image.format]
             image.load()
-        return content, mime_type
-    except (Error, ValueError, OSError, Image.DecompressionBombError) as exc:
+            if image.format not in FORMATS:
+                raise InvalidData("Wybierz poprawny obraz JPG, PNG lub WebP.")
+            loaded = image.copy()
+            mime_type = FORMATS[image.format]
+        return loaded, mime_type
+    except InvalidData:
+        raise
+    except (ValueError, OSError, Image.DecompressionBombError) as exc:
         raise InvalidData("Wybierz poprawny obraz JPG, PNG lub WebP.") from exc
+
+
+def decode_image(encoded: str) -> tuple[bytes, str]:
+    try:
+        content = b64decode(encoded, validate=True)
+    except Error as exc:
+        raise InvalidData("Wybierz poprawny obraz JPG, PNG lub WebP.") from exc
+    image, mime_type = load_image(content)
+    image.close()
+    return content, mime_type
 
 
 def create_with_receipt(

@@ -153,6 +153,35 @@ class ExpenseWithReceipt(BaseModel):
     items: list[ReceiptItemData] = Field(default_factory=list, max_length=200)
 
 
+class ReceiptDraftItemRead(BaseModel):
+    """Unconfirmed line from receipt analysis. Not a stored receipt item."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    amount_minor: StrictInt | None = Field(default=None, ge=0, le=MAX_MINOR)
+    suggested_category: str | None = None
+
+
+class ReceiptDraftRead(BaseModel):
+    """Editable draft returned by analysis. Saving it is a separate request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
+    merchant: str | None = None
+    purchase_date: date | None = None
+    total_minor: StrictInt | None = Field(default=None, ge=0, le=MAX_MINOR)
+    items: list[ReceiptDraftItemRead] = Field(default_factory=list, max_length=200)
+    warnings: list[str] = Field(default_factory=list, max_length=50)
+
+
+class AppCapabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    receipt_ai_enabled: bool
+
+
 class ExpenseParticipantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
