@@ -1751,6 +1751,7 @@ main :is(input, textarea, select) {
 .expense-split label {
   flex-direction: row;
   align-items: center;
+  min-height: 44px;
   margin: 8px 0;
 }
 .expense-split input[type="checkbox"] {
@@ -1763,6 +1764,32 @@ main :is(input, textarea, select) {
 }
 .split-preview ol {
   padding-left: 20px;
+}
+.item-assignment + .item-assignment {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.item-assignees {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.item-assignees label {
+  flex: 1 1 9rem;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fcfdfa;
+}
+.split-note {
+  display: block;
+  margin-top: 2px;
+  color: #65765a;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .balances-grid {

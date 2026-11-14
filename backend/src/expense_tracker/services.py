@@ -22,6 +22,7 @@ from expense_tracker.models import (
     GroupMembership,
     GroupParticipant,
     ReceiptItem,
+    ReceiptItemAssignment,
     User,
 )
 from expense_tracker.names import (
@@ -39,6 +40,8 @@ from expense_tracker.schemas import (
     ExpenseWrite,
     GroupCreate,
     GroupUpdate,
+    ItemAssignmentRead,
+    ItemAssignmentWrite,
     ParticipantCreate,
     ParticipantRename,
     ReceiptItemData,
@@ -321,6 +324,41 @@ def create_expense(
     data: ExpenseWrite,
     access: AccessContext,
 ) -> ExpenseRead:
+    if data.split_mode == "items":
+        raise InvalidData("Podział według pozycji wymaga pozycji paragonu.")
+    expense = _insert_expense(session, group_id, data, access)
+    members = _split_members(session, group_id, data.participant_ids)
+    _save_split(
+        session,
+        expense,
+        members,
+        equal_amounts(expense.total_minor, len(members)),
+    )
+    return get_expense(session, group_id, expense.id, access)
+
+
+def begin_item_split_expense(
+    session: Session,
+    group_id: UUID,
+    data: ExpenseWrite,
+    access: AccessContext,
+) -> Expense:
+    """Insert an item-split expense before its receipt items and shares exist."""
+    if data.split_mode != "items" or not data.item_assignments:
+        raise InvalidData("Podział według pozycji wymaga pozycji paragonu.")
+    return _insert_expense(session, group_id, data, access)
+
+
+def save_item_split(session: Session, expense: Expense, data: ExpenseWrite) -> None:
+    if data.item_assignments is None:
+        raise InvalidData("Wskaż osoby dla każdej pozycji.")
+    members = _split_members(session, expense.group_id, data.participant_ids)
+    _save_item_split(session, expense, members, data.item_assignments)
+
+
+def _insert_expense(
+    session: Session, group_id: UUID, data: ExpenseWrite, access: AccessContext
+) -> Expense:
     _lock_expense_group(session, group_id, access)
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
@@ -334,12 +372,11 @@ def create_expense(
         purchase_date=data.purchase_date,
         currency="PLN",
         total_minor=data.total_minor,
+        split_mode=data.split_mode,
     )
     session.add(expense)
     session.flush()
-    members = _split_members(session, group_id, data.participant_ids)
-    _save_split(session, expense, members)
-    return get_expense(session, group_id, expense.id, access)
+    return expense
 
 
 def update_expense(
@@ -356,13 +393,7 @@ def update_expense(
     _validate_date(data.purchase_date)
     category = _category(session, data.category)
     payer = _resolve_payer(session, group_id, data, expense=expense)
-    if data.items is None:
-        if expense.receipt_items:
-            validate_receipt_total(expense.receipt_items, data.total_minor)
-    elif expense.has_receipt:
-        replace_receipt_items(session, expense.id, data.items, data.total_minor)
-    elif data.items:
-        raise InvalidData("Pozycje wymagają zdjęcia paragonu.")
+    _store_receipt_items(session, expense, data)
     expense.title = data.title
     expense.total_minor = data.total_minor
     expense.purchase_date = data.purchase_date
@@ -370,10 +401,21 @@ def update_expense(
     expense.category_id = category.id
     expense.payer = payer
     expense.category = category
+    expense.split_mode = data.split_mode
     expense.version += 1
     expense.updated_at = datetime.now(UTC)
     session.flush()
-    _save_split(session, expense, members)
+    if data.split_mode == "equal":
+        _save_split(
+            session,
+            expense,
+            members,
+            equal_amounts(expense.total_minor, len(members)),
+        )
+    else:
+        if data.item_assignments is None:
+            raise InvalidData("Wskaż osoby dla każdej pozycji.")
+        _save_item_split(session, expense, members, data.item_assignments)
     return get_expense(session, group_id, expense_id, access)
 
 
@@ -639,9 +681,14 @@ def validate_receipt_total(
 
 
 def replace_receipt_items(
-    session: Session, expense_id: UUID, items: list[ReceiptItemData], total_minor: int
+    session: Session,
+    expense_id: UUID,
+    items: list[ReceiptItemData],
+    total_minor: int,
+    *,
+    match_total: bool = True,
 ) -> None:
-    if items:
+    if items and match_total:
         validate_receipt_total(items, total_minor)
     names = {item.category for item in items}
     categories = (
@@ -706,6 +753,7 @@ def _month_bounds(month: str) -> tuple[date, date]:
 EXPENSE_READ_OPTIONS = (
     joinedload(Expense.category),
     selectinload(Expense.receipt_items).joinedload(ReceiptItem.category),
+    selectinload(Expense.item_assignments),
     joinedload(Expense.payer),
     joinedload(Expense.participants).joinedload(ExpenseParticipant.share),
 )
@@ -753,6 +801,7 @@ def _expense_read(expense: Expense, membership: GroupMembership) -> ExpenseRead:
             EqualShareRead.model_validate(member.share)
             for member in expense.participants
         ],
+        item_assignments=_item_assignment_reads(expense),
         id=expense.id,
         group_id=expense.group_id,
         title=expense.title,
@@ -765,6 +814,53 @@ def _expense_read(expense: Expense, membership: GroupMembership) -> ExpenseRead:
         version=expense.version,
         created_at=expense.created_at,
         updated_at=expense.updated_at,
+    )
+
+
+def _item_assignment_reads(expense: Expense) -> list[ItemAssignmentRead]:
+    if expense.split_mode != "items":
+        return []
+    order = {
+        member.participant_id: member.allocation_order
+        for member in expense.participants
+    }
+    grouped: dict[int, list[UUID]] = {}
+    for row in expense.item_assignments:
+        grouped.setdefault(row.position, []).append(row.participant_id)
+    return [
+        ItemAssignmentRead(
+            position=position,
+            participant_ids=sorted(people, key=lambda person: order[person]),
+        )
+        for position, people in sorted(grouped.items())
+    ]
+
+
+def _store_receipt_items(
+    session: Session, expense: Expense, data: ExpenseUpdate
+) -> None:
+    items = data.items
+    item_split = data.split_mode == "items"
+    if items is None:
+        if item_split and not expense.receipt_items:
+            raise InvalidData(
+                "Podział według pozycji wymaga co najmniej jednej pozycji."
+            )
+        if not item_split and expense.receipt_items:
+            validate_receipt_total(expense.receipt_items, data.total_minor)
+        return
+    if not expense.has_receipt:
+        if items:
+            raise InvalidData("Pozycje wymagają zdjęcia paragonu.")
+        return
+    if item_split and not items:
+        raise InvalidData("Podział według pozycji wymaga co najmniej jednej pozycji.")
+    replace_receipt_items(
+        session,
+        expense.id,
+        items,
+        data.total_minor,
+        match_total=not item_split,
     )
 
 
@@ -781,6 +877,88 @@ def equal_amounts(total_minor: int, count: int) -> list[int]:
         raise ValueError("Podział wymaga co najmniej jednej osoby.")
     base, remainder = divmod(total_minor, count)
     return [base + (index < remainder) for index in range(count)]
+
+
+def item_split_shares(
+    item_amounts: list[int],
+    assignees: list[list[int]],
+    participant_count: int,
+    expense_total: int,
+) -> list[int]:
+    """Return one non-negative share per participant. The shares sum to the expense.
+
+    An item is split equally across the participant indexes assigned to it.
+    Those indexes are the expense ``allocation_order``. The first
+    ``amount % n`` people in that order each receive one extra grosz.
+
+    ``difference = expense_total - sum(item_amounts)`` is then allocated by
+    the largest-remainder method in proportion to each person's item total.
+    A positive difference is an amount the items do not cover. A negative
+    difference is a general discount. Extra grosze go to the largest
+    fractional parts, and a tie goes to the earlier allocation order. A
+    person whose items total zero receives none of the difference.
+    """
+    if participant_count < 1:
+        raise InvalidData("Podział wymaga co najmniej jednej osoby.")
+    if expense_total <= 0:
+        raise InvalidData("Kwota wydatku musi być większa od zera.")
+    if not item_amounts or len(assignees) != len(item_amounts):
+        raise InvalidData("Liczba przypisań musi odpowiadać liczbie pozycji.")
+    if any(amount < 0 for amount in item_amounts):
+        raise InvalidData("Kwota pozycji nie może być ujemna.")
+    totals = [0] * participant_count
+    for amount, people in zip(item_amounts, assignees, strict=True):
+        if not people:
+            raise InvalidData(
+                "Każda pozycja musi być przypisana co najmniej jednej osobie."
+            )
+        if len(set(people)) != len(people):
+            raise InvalidData("Każda osoba może wystąpić tylko raz przy pozycji.")
+        ordered = sorted(people)
+        if ordered[0] < 0 or ordered[-1] >= participant_count:
+            raise InvalidData(
+                "Przypisane osoby muszą należeć do uczestników tego wydatku."
+            )
+        parts = equal_amounts(amount, len(ordered))
+        for index, share in zip(ordered, parts, strict=True):
+            totals[index] += share
+    if sum(item_amounts) == 0:
+        raise InvalidData(
+            "Suma pozycji wynosi zero, więc nie można rozdzielić kwoty wydatku."
+        )
+    adjustments = _proportional_shares(expense_total - sum(item_amounts), totals)
+    shares = [
+        total + adjustment
+        for total, adjustment in zip(totals, adjustments, strict=True)
+    ]
+    if any(share < 0 for share in shares) or sum(shares) != expense_total:
+        raise InvalidData("Nie udało się rozdzielić kwoty wydatku na całkowite grosze.")
+    return shares
+
+
+def _proportional_shares(total: int, weights: list[int]) -> list[int]:
+    if total == 0:
+        return [0] * len(weights)
+    weight_sum = sum(weights)
+    if weight_sum <= 0:
+        raise InvalidData(
+            "Suma pozycji wynosi zero, więc nie można rozdzielić kwoty wydatku."
+        )
+    sign = 1 if total > 0 else -1
+    magnitude = abs(total)
+    bases: list[int] = []
+    remainders: list[tuple[int, int]] = []
+    for index, weight in enumerate(weights):
+        base, remainder = divmod(magnitude * weight, weight_sum)
+        bases.append(base)
+        remainders.append((remainder, index))
+    leftover = magnitude - sum(bases)
+    remainders.sort(key=lambda item: (-item[0], item[1]))
+    if leftover < 0 or leftover > len(remainders):
+        raise InvalidData("Nie udało się rozdzielić kwoty wydatku na całkowite grosze.")
+    for index in range(leftover):
+        bases[remainders[index][1]] += 1
+    return [sign * base for base in bases]
 
 
 def _split_members(
@@ -825,9 +1003,17 @@ def _split_members(
 
 
 def _save_split(
-    session: Session, expense: Expense, members: list[tuple[UUID, str | None]]
+    session: Session,
+    expense: Expense,
+    members: list[tuple[UUID, str | None]],
+    amounts: list[int],
 ) -> None:
-    amounts = equal_amounts(expense.total_minor, len(members))
+    if (
+        len(amounts) != len(members)
+        or sum(amounts) != expense.total_minor
+        or any(amount < 0 for amount in amounts)
+    ):
+        raise InvalidData("Nie udało się rozdzielić kwoty wydatku na całkowite grosze.")
     session.execute(
         delete(ExpenseParticipant).where(ExpenseParticipant.expense_id == expense.id)
     )
@@ -849,5 +1035,52 @@ def _save_split(
         [
             {"expense_id": expense.id, "participant_id": person, "amount_minor": amount}
             for (person, _), amount in zip(members, amounts, strict=True)
+        ],
+    )
+
+
+def _save_item_split(
+    session: Session,
+    expense: Expense,
+    members: list[tuple[UUID, str | None]],
+    assignments: list[ItemAssignmentWrite],
+) -> None:
+    rows = session.execute(
+        select(ReceiptItem.position, ReceiptItem.amount_minor)
+        .where(ReceiptItem.expense_id == expense.id)
+        .order_by(ReceiptItem.position)
+    ).all()
+    if [position for position, _ in rows] != list(range(len(rows))):
+        raise InvalidData("Pozycje paragonu są niekompletne.")
+    member_ids = [person for person, _ in members]
+    index_by_id = {person: index for index, person in enumerate(member_ids)}
+    assigned: list[list[int]] = []
+    for assignment in assignments:
+        orders: list[int] = []
+        for person in assignment.participant_ids:
+            order = index_by_id.get(person)
+            if order is None:
+                raise InvalidData(
+                    "Przypisane osoby muszą należeć do uczestników tego wydatku."
+                )
+            orders.append(order)
+        assigned.append(orders)
+    shares = item_split_shares(
+        [amount for _, amount in rows],
+        assigned,
+        len(members),
+        expense.total_minor,
+    )
+    _save_split(session, expense, members, shares)
+    session.execute(
+        insert(ReceiptItemAssignment),
+        [
+            {
+                "expense_id": expense.id,
+                "position": position,
+                "participant_id": member_ids[order],
+            }
+            for position, orders in enumerate(assigned)
+            for order in orders
         ],
     )

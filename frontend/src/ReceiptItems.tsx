@@ -2,7 +2,12 @@ import { useId } from "react";
 import type { ReceiptItem } from "./api";
 import { parseAmount } from "./money";
 
-export type ItemDraft = { name: string; category: string; amount: string };
+export type ItemDraft = {
+  name: string;
+  category: string;
+  amount: string;
+  assignees?: string[];
+};
 
 export function confirmedItems(rows: ItemDraft[]): ReceiptItem[] {
   if (!rows.length)
