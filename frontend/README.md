@@ -57,3 +57,7 @@ Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj 
 W formularzu nowego wydatku zaznaczeni są aktywni uczestnicy grupy. Wybierz dowolny niepusty podzbiór i sprawdź kwotę przy każdej osobie przed zapisem. Płatnika wybiera się osobno. Jeśli wpiszesz nowego płatnika, zapis utworzy jego wpis w grupie. Wybór osób do podziału obejmuje uczestników dostępnych w formularzu. Edycja otwiera zapisany skład, także gdy ktoś został później wycofany. Kolejność podglądu wyznacza kolejność przydziału pojedynczych groszy.
 
 Funkcja wymaga backendu z migracją Alembic `b5e1a8d439c2`. Przy aktualizacji zastosuj `uv run alembic upgrade head` w katalogu `backend` zgodnie z instrukcją backendu, a potem uruchom ponownie obie usługi.
+
+## Podział według pozycji
+
+Gdy paragon ma pozycje, w formularzu wybierz „Podział według pozycji”. Przy każdej pozycji zaznacz jedną lub kilka osób spośród uczestników wydatku. Na początku zaznaczeni są wszyscy, czyli pozycja jest wspólna. Podgląd pokazuje kwotę każdej osoby przed zapisem, łącznie z resztą groszy i z różnicą między kwotą paragonu a sumą pozycji. Ta różnica nie blokuje zapisu w tym trybie: dopłata jest doliczana, a rabat odejmowany, proporcjonalnie do sumy pozycji osoby. Telefon pokazuje osoby jako duże pola do zaznaczenia. Funkcja wymaga migracji `9f2c6b18e4a7`.

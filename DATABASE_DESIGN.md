@@ -168,7 +168,7 @@ PK `(expense_id, participant_id)`, `group_id`, `allocation_order`, opcjonalne `n
 - `UNIQUE (expense_id, allocation_order)` — porządek od zera, zgodny z listą identyfikatorów w żądaniu. Przy pominięciu listy podczas tworzenia używamy aktywnych uczestników w kolejności `created_at, id`. Aktualizacja bez listy zachowuje poprzednią kolejność.
 - Lista jest kopiowana przy tworzeniu, nie wyliczana ponownie z aktualnego członkostwa przy odczycie.
 - `name_snapshot` może zachować nazwę z momentu potwierdzenia. Zmiana nazwy nie zmienia tożsamości osoby ani należności.
-- Przy ręcznym wydatku `equal` finalny podział jest wyliczany z tej listy i sumy oraz utrwalany w `equal_shares`. Przy paragonie `items` podstawą są udziały pozycji i rabatów.
+- Przy ręcznym wydatku `equal` finalny podział jest wyliczany z tej listy i sumy oraz utrwalany w `equal_shares`. Przy paragonie `items` serwer liczy udziały z przypisań pozycji i różnicy względem kwoty wydatku, a wynik w groszach zapisuje w tym samym `equal_shares`.
 
 ### `equal_shares` — wynik podziału prostego wydatku
 
@@ -179,7 +179,9 @@ Migracja `b5e1a8d439c2` zapisuje dotychczasowe wydatki z całą kwotą przypisan
 
 PK/FK `(expense_id, participant_id)` do `expense_participants`, `amount_minor >= 0`.
 
-Używane wyłącznie dla wydatku `split_mode = 'equal'`. Serwer oblicza i zapisuje dokładne grosze przy potwierdzeniu. Ich suma musi równać się sumie wydatku. Pozwala to zachować wynik także po późniejszej zmianie implementacji algorytmu reszt. Dla `items` nie tworzymy tych wierszy — jego źródłem są `item_shares` i `discount_shares`. Serwis egzekwuje rozłączność metod oraz atomowo usuwa poprzedni podział przy jawnej zmianie trybu. Przy równej kwocie bez pozycji nie stosujemy jednocześnie rabatów produktowych ani osobnego rabatu od już końcowej sumy; szczegółowy paragon korzysta z `items`.
+Serwer oblicza i zapisuje dokładne grosze przy zapisie. Ich suma musi równać się sumie wydatku. Pozwala to zachować wynik także po późniejszej zmianie implementacji algorytmu reszt. Od podziału według pozycji (`split_mode = 'items'`) ta sama tabela przechowuje końcowy koszt każdej osoby, dlatego salda czytają jeden zestaw udziałów. Nazwa tabeli zostaje historyczna. Serwis przy zmianie trybu w jednej transakcji usuwa poprzedni skład i przypisania pozycji, a potem zapisuje nowy wynik. Przy trybie `equal` nie zapisujemy przypisań pozycji. Przy równej kwocie bez pozycji nie stosujemy jednocześnie rabatów produktowych ani osobnego rabatu od już końcowej sumy; szczegółowy paragon może użyć `items`.
+
+Tabele `item_shares` i `discount_shares` opisane niżej pozostają propozycją podziału według sztuk i osobnych rekordów rabatu. Bieżący tryb `items` ich nie tworzy.
 
 ## 7. Zdjęcia i OCR
 
@@ -231,9 +233,32 @@ Migracja `15ab3ed915d0` dodaje `groups.receipt_item_categories_enabled` z domyś
 | `amount_minor` | Końcowa, nieujemna kwota pozycji w groszach. |
 | `category_id` | FK do `categories.id`. |
 
-Przy zapisie i edycji suma pozycji musi odpowiadać kwocie wydatku. Pusta lista oznacza cały paragon w kategorii wydatku. Zatwierdzony wydatek, obraz i pozycje zapisują się w jednej transakcji. Pozycje pozostają w bazie po anulowaniu, a raporty pomijają anulowany wydatek. Ilości, rabaty i udziały osób w pozycjach pozostają projektem dalszego etapu.
+Przy trybie `equal` suma pozycji musi odpowiadać kwocie wydatku. Przy trybie `items` różnica jest dozwolona i rozdzielana na osoby według reguły z `receipt_item_assignments`. Pusta lista pozycji oznacza cały paragon w kategorii wydatku. Podział według pozycji wymaga co najmniej jednej pozycji. Zatwierdzony wydatek, obraz i pozycje zapisują się w jednej transakcji. Pozycje pozostają w bazie po anulowaniu, a raporty pomijają anulowany wydatek. Ilości i osobne rekordy rabatów pozostają projektem dalszego etapu.
+
+### `receipt_item_assignments` — kto dzieli pozycję
+
+Migracja `9f2c6b18e4a7` dodaje tę tabelę i poszerza `expenses.split_mode` o wartość `items`. Istniejące wydatki zostają przy `equal`. Cofnięcie migracji odmawia pracy, gdy jest choć jeden wydatek `items` albo jakikolwiek wiersz przypisania, więc nie kasuje tych danych.
+
+| Pole | Znaczenie |
+| --- | --- |
+| `expense_id`, `position` | Pozycja paragonu. FK do `receipt_items`, `ON DELETE CASCADE`. |
+| `participant_id` | Osoba z `expense_participants` tego wydatku. FK `ON DELETE CASCADE`. |
+
+Klucz główny to `(expense_id, position, participant_id)`. Indeks `(expense_id, participant_id)` przyspiesza sprawdzenie osoby. Przypisanie dotyczy tylko uczestników tego wydatku i tej grupy; składa to klucz obcy, a serwis odrzuca osobę spoza listy wydatku.
+
+Pusta lista nie jest zapisywana. Formularz zaczyna od wszystkich uczestników wydatku, a zapis wymaga co najmniej jednej osoby przy pozycji. Dzięki temu późniejsza zmiana składu grupy nie przelicza starego paragonu.
+
+Serwer, nie klient, liczy grosze:
+
+1. Pozycja przypisana `n` osobom dzieli się przez `n`. Pierwsze `kwota % n` osób według `allocation_order` dostaje po jednym dodatkowym groszu.
+2. `różnica = expenses.total_minor - suma amount_minor pozycji`. Dodatnia różnica (pozycje nie pokrywają kwoty) i ujemna (rabat ogólny albo zaokrąglenie) rozchodzą się metodą największej reszty, proporcjonalnie do sumy pozycji każdej osoby. Dodatkowy grosz dostaje największa część ułamkowa, a przy remisie wcześniejszy `allocation_order`. Osoba bez pozycji dostaje z różnicy zero.
+3. Suma końcowych udziałów musi równać się kwocie wydatku. Wynik, nieujemne całkowite grosze, trafia do `equal_shares`. Suma pozycji równa zero przy dodatniej kwocie wydatku jest odrzucana, bo nie ma podstawy proporcji.
+
+Edycja wydatku w tej samej transakcji podmienia pozycje, skład, przypisania i `equal_shares`. Anulowanie zostawia przypisania, ale wydatek znika z sald. Podział według sztuk nie jest zapisany w tej tabeli.
 
 ### `item_shares` — kto ponosi koszt produktu
+
+Poniższy model ilości zostaje propozycją. Wdrożone przypisanie osób jest w `receipt_item_assignments`, a końcowe grosze w `equal_shares`.
 
 `expense_id`, `item_id`, `participant_id`, `assigned_quantity` (opcjonalny dodatni `INTEGER`), `amount_minor` (nieujemny `BIGINT`), `selection_source` (`explicit`, `default`). PK `(item_id, participant_id)`.
 
@@ -249,7 +274,9 @@ Przy zapisie i edycji suma pozycji musi odpowiadać kwocie wydatku. Pusta lista 
 - `expense_discounts`: `id`, `expense_id`, `label`, `amount_minor > 0`, `split_method` (`equal`, `proportional`), `position`; `UNIQUE (expense_id, id)`.
 - `discount_shares`: `expense_id`, `discount_id`, `participant_id`, `amount_minor >= 0`; PK `(discount_id, participant_id)`, z FK do rabatu oraz uczestnika tego samego wydatku.
 
-Rabat produktu jest już uwzględniony w `receipt_items.total_minor`. Rabaty ogólne są odejmowane dopiero na poziomie paragonu:
+Rabat produktu jest już uwzględniony w `receipt_items.amount_minor`. Poniższe osobne tabele rabatu pozostają propozycją. Wdrożony tryb `items` wlicza różnicę między kwotą wydatku a sumą pozycji bezpośrednio w `equal_shares`.
+
+Rabaty ogólne w tym projekcie byłyby odejmowane dopiero na poziomie paragonu:
 
 ```text
 suma kwot pozycji po rabatach produktowych − suma rabatów ogólnych
@@ -285,7 +312,7 @@ saldo = zapłacone za zatwierdzone wydatki
         − otrzymane spłaty
 ```
 
-Saldo dodatnie: osoba ma dostać zwrot. Saldo ujemne: ma dopłacić. Suma sald grupy musi wynosić zero. Uwzględniamy wyłącznie `confirmed` oraz nieanulowane spłaty. Tryb `equal` odczytuje zapisane `equal_shares`; tryb `items` sumuje udziały produktów i odejmuje udziały rabatów. Listę kosztów można przedstawić wspólnym widokiem SQL z rozłącznymi gałęziami według trybu, bez zapisywania drugiego niezależnego salda.
+Saldo dodatnie: osoba ma dostać zwrot. Saldo ujemne: ma dopłacić. Suma sald grupy musi wynosić zero. Uwzględniamy wyłącznie `confirmed` oraz nieanulowane spłaty. Oba tryby, `equal` i `items`, odejmują koszt osoby z `equal_shares`. Dla `items` ta kwota jest już po podziale pozycji i różnicy, więc saldo nie sumuje pozycji drugi raz. Osobne gałęzie SQL dla `item_shares` i `discount_shares` pozostają propozycją na podział według sztuk.
 
 Przykład: Ty płacisz 100 zł, koszty dzielicie po 50 zł z Gabi. Twoje saldo to +50 zł, Gabi −50 zł. Gabi rejestruje zwrot 20 zł: Twoje saldo wynosi +30 zł, Gabi −30 zł.
 

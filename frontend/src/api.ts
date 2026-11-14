@@ -38,6 +38,13 @@ export type ExpenseParticipant = {
   name_snapshot: string | null;
 };
 
+export type SplitMode = "equal" | "items";
+
+export type ItemAssignment = {
+  position: number;
+  participant_ids: string[];
+};
+
 export type ReceiptItem = {
   name: string;
   category: string;
@@ -49,9 +56,10 @@ export type ExpenseRecord = {
   has_receipt: boolean;
   can_edit: boolean;
   paid_by_me: boolean;
-  split_mode: "equal";
+  split_mode: SplitMode;
   participants: ExpenseParticipant[];
   equal_shares: { participant_id: string; amount_minor: number }[];
+  item_assignments: ItemAssignment[];
   id: string;
   group_id: string;
   title: string;
@@ -73,8 +81,9 @@ export type ExpenseInput = {
   category: string;
   payer_participant_id?: string;
   payer_name?: string;
-  split_mode?: "equal";
+  split_mode?: SplitMode;
   participant_ids?: string[];
+  item_assignments?: { participant_ids: string[] }[];
 };
 
 export type GroupBalances = {
@@ -218,11 +227,17 @@ export async function listExpenses(
 ): Promise<ExpenseRecord[]> {
   const params = new URLSearchParams({ month });
   const expenses = await request<
-    (Omit<ExpenseRecord, "items"> & { items?: ReceiptItem[] })[]
+    (Omit<ExpenseRecord, "items" | "split_mode" | "item_assignments"> & {
+      items?: ReceiptItem[];
+      split_mode?: SplitMode;
+      item_assignments?: ItemAssignment[];
+    })[]
   >(`/api/groups/${groupId}/expenses?${params}`);
   return expenses.map((expense) => ({
     ...expense,
     items: expense.items ?? [],
+    split_mode: expense.split_mode ?? "equal",
+    item_assignments: expense.item_assignments ?? [],
   }));
 }
 

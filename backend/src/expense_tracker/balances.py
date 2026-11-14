@@ -1,4 +1,7 @@
-"""Read-only group balances derived from confirmed expense shares."""
+"""Read-only group balances derived from confirmed expense shares.
+
+``equal_shares`` stores the final grosze for both equal and item splits.
+"""
 
 from collections import deque
 from uuid import UUID

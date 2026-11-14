@@ -97,6 +97,24 @@ class ParticipantRename(BaseModel):
     display_name: str = Field(min_length=1, max_length=100)
 
 
+class ItemAssignmentWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    participant_ids: list[UUID] = Field(min_length=1, max_length=200)
+
+    @field_validator("participant_ids")
+    @classmethod
+    def distinct_people(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("Każda osoba może wystąpić tylko raz przy pozycji.")
+        return value
+
+
+class ItemAssignmentRead(BaseModel):
+    position: int
+    participant_ids: list[UUID]
+
+
 class ExpenseWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -106,8 +124,11 @@ class ExpenseWrite(BaseModel):
     category: str = Field(min_length=1, max_length=100)
     payer_participant_id: UUID | None = None
     payer_name: str | None = Field(default=None, min_length=1, max_length=100)
-    split_mode: Literal["equal"] = "equal"
+    split_mode: Literal["equal", "items"] = "equal"
     participant_ids: list[UUID] | None = Field(default=None, min_length=1)
+    item_assignments: list[ItemAssignmentWrite] | None = Field(
+        default=None, max_length=200
+    )
 
     @field_validator("participant_ids")
     @classmethod
@@ -129,6 +150,12 @@ class ExpenseWrite(BaseModel):
         has_name = self.payer_name is not None
         if has_id == has_name:
             raise ValueError("Wskaż płatnika: istniejącą osobę albo nowe imię.")
+        if self.split_mode == "equal" and self.item_assignments is not None:
+            raise ValueError(
+                "Przypisania pozycji dotyczą tylko podziału według pozycji."
+            )
+        if self.split_mode == "items" and not self.item_assignments:
+            raise ValueError("Wskaż osoby dla każdej pozycji.")
         return self
 
 
@@ -176,9 +203,10 @@ class ExpenseRead(BaseModel):
     voided_by_user_id: UUID | None
     can_edit: bool
     paid_by_me: bool
-    split_mode: Literal["equal"]
+    split_mode: Literal["equal", "items"]
     participants: list[ExpenseParticipantRead]
     equal_shares: list[EqualShareRead]
+    item_assignments: list[ItemAssignmentRead] = Field(default_factory=list)
 
     id: UUID
     group_id: UUID

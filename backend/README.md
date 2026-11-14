@@ -232,6 +232,10 @@ Polecenie otwiera terminal bazy. Wyjście: `\q`.
 
 Po wykonaniu kopii używanej bazy uruchom `uv run alembic upgrade head` z katalogu `backend` i uruchom ponownie backend. Migracja `b5e1a8d439c2` przypisuje całość historycznego wydatku jego płatnikowi. Cofnięcie migracji usuwa zapisane podziały. Szczegóły w [DATABASE_DESIGN.md](../DATABASE_DESIGN.md#6-wydatek-i-jego-uczestnicy).
 
+## Podział według pozycji
+
+Gdy wydatek ma pozycje paragonu, `split_mode` może być `items`. Żądanie niesie `item_assignments`: lista zgodna z kolejnością pozycji, a w niej `participant_ids` osób z `participant_ids` wydatku. Serwer dzieli każdą pozycję równo. Resztę groszy dostają pierwsze osoby według kolejności uczestników. Różnicę między kwotą wydatku a sumą pozycji rozdziela proporcjonalnie do sumy pozycji każdej osoby, metodą największej reszty; remis wygrywa wcześniejsza osoba. Końcowe grosze zapisuje w `equal_shares`, więc rozliczenia korzystają z nich bez osobnego odczytu. `GET` zwraca też `item_assignments`. Migracja `9f2c6b18e4a7` nie zmienia istniejących wydatków `equal` i nie cofa się, gdy podział według pozycji jest już zapisany. Przed jej uruchomieniem na używanej bazie zrób kopię.
+
 ## Zdjęcia paragonów
 
 Po aktualizacji zależności wykonaj kopię skonfigurowanej bazy i zastosuj migrację `7f3e0b92a6c4` poleceniem `uv run alembic upgrade head` z katalogu backend. Zdjęcia wchodzą w skład kopii PostgreSQL. Migracja odmawia cofnięcia, jeśli tabela zawiera paragony.

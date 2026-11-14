@@ -1,23 +1,25 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-12. Kod testowego wdrożenia Render z Neonem z gałęzi `codex/render-neon` (commity `8440857` i `f7c9354`, oparte na `9c58e06`) jest przeniesiony na aktualny `main` (`6114638`). Nie ruszano lokalnej bazy właściciela i nie dodawano rewizji Alembic.
+Aktualizacja dokumentacji: 2026-11-14. Gałąź `cursor/item-split-d14b` dodaje podział paragonu według pozycji. Nie ruszano bazy właściciela. Nowa migracja `9f2c6b18e4a7` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia.
 
-Weryfikacja tego przeniesienia, na jednorazowym PostgreSQL 16.15 (Docker i obraz PostgreSQL 18 były niedostępne; to nie jest baza właściciela). Python 3.13.16 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
+Weryfikacja tej zmiany, na jednorazowym PostgreSQL 16.15 (to nie jest baza właściciela). Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
 
-- `uv run --locked --python 3.13 ruff check .` i `ruff format --check .`: przeszły (format: 52 pliki już zgodne).
-- `uv run --locked --python 3.13 pytest -q`: **185 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
-- Frontend: `npm test` **23 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+- `uv run --locked --python 3.13 ruff check .` i `ruff format --check .`: przeszły (format: 54 pliki zgodne).
+- `uv run --locked --python 3.13 pytest -q`: **197 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację w górę i w dół.
+- Frontend: `npm test` **30 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+- W przeglądarce, na jednorazowej bazie tej weryfikacji, edycja paragonu 2,50 zł (chleb 1,00 zł tylko dla Ja, mleko 2,00 zł wspólne) pokazała 1,67 zł i 0,83 zł. Po przypisaniu mleka tylko Ali podgląd zmienił się na 0,83 zł i 1,67 zł, zapis utrzymał wybór, a „Rozliczenia” pokazały +1,67 zł i −1,67 zł oraz przelew 1,67 zł. Układ przy szerokości 390 px mieścił pola osób.
 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
 - PostgreSQL 18 przez `compose.yaml` (tylko usługa `db`); konfiguracja z lokalnego `.env`; SQLAlchemy i Alembic.
-- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku oraz konta/członkostwa. Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie wymaga osobnego sprawdzenia.
-- Frontend React/TypeScript/Vite: ekrany sesji, grup, wydatków, budżetu i równego podziału; API w `frontend/src/api.ts`.
+- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku, konta/członkostwa, zdjęcia, pozycje paragonu oraz przypisania pozycji (`9f2c6b18e4a7`). Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie właściciela wymaga osobnego sprawdzenia i kopii.
+- Frontend React/TypeScript/Vite: ekrany sesji, grup, wydatków, budżetu, równego podziału i podziału według pozycji; API w `frontend/src/api.ts`.
 - Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`.
 - Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
-- Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy.
+- Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy. Przy podziale według pozycji korzysta z końcowych groszy zapisanych w `equal_shares`.
 - „Dodaj z paragonu” odczytuje polski tekst w przeglądarce i proponuje sumę, datę i kategorie produktów. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
-- Rozdzielanie kosztów produktów między osoby, automatyczne rozliczanie rabatów ogólnych, rejestrowanie spłat i synchronizacja offline pozostają do wdrożenia.
+- Gdy paragon ma pozycje, formularz pozwala wybrać „Podział według pozycji”. Pozycja dzieli się równo między zaznaczone osoby (domyślnie wszystkich uczestników wydatku). Resztę groszy dostają pierwsze osoby na liście. Różnica kwoty wydatku i sumy pozycji rozchodzi się proporcjonalnie, metodą największej reszty. Przypisania są w `receipt_item_assignments`.
+- Rejestrowanie spłat, podział według sztuk i synchronizacja offline pozostają do wdrożenia. Osobny wybór równego albo proporcjonalnego rabatu ogólnego nie jest w interfejsie; wdrożona różnica sumy jest zawsze proporcjonalna do sumy pozycji.
 - `backend/src/expense_tracker/render_app.py` serwuje zbudowany `frontend/dist` pod tym samym adresem co API. Aplikacja może połączyć się przez `DATABASE_URL` (pula), a Alembic przez `DATABASE_URL_UNPOOLED`. Dla hostów `*.neon.tech` wymuszane jest `sslmode=verify-full`. Lokalna konfiguracja `POSTGRES_*` zostaje. Adres usługi Render wchodzi do istniejącej listy `AUTH_ALLOWED_ORIGINS` ze zmiennej środowiska; w kodzie nie ma na sztywno nazwy hosta.
 
 ## Ważne rozbieżności dokumentacji
@@ -81,6 +83,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 4. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu.
 
 ## Historia
+- 2026-11-14: podział paragonu według pozycji. Migracja `9f2c6b18e4a7` nie zmienia istniejących wydatków `equal`. Pytest z PostgreSQL 16.15: 197 passed, 1 skipped. Frontend: 30 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-12: przeniesiono wdrożenie Render/Neon na aktualny `main`. Pytest z PostgreSQL 16.15: 185 passed, 1 skipped (płatny test). Ruff przeszedł (52 pliki). Frontend na Node.js 22.23.4: 23 testy, lint, format i build. Płatnego wywołania nie było.
 - 2026-11-11: lista wydatków obsługuje starsze odpowiedzi API bez pola `items`. Na Node.js 24.20.0 przeszły 23 testy frontendu, lint, kontrola formatowania i build.
 - 2026-11-11: uruchomiono [Expense Tracker na Renderze](https://expense-tracker-anzako.onrender.com) na planie Free we Frankfurcie z gałęzi `codex/render-neon` (commit `8440857`). Frontend i API mają wspólny adres HTTPS, a baza działa w Neon. Strona główna, `/health` i model OCR odpowiedziały HTTP 200. Próba logowania z nieprawidłowymi danymi zwróciła HTTP 401. Do sprawdzenia pozostaje założenie konta i zapis przykładowego paragonu z telefonu.

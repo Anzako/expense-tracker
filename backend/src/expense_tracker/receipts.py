@@ -11,7 +11,13 @@ from expense_tracker.access import AccessContext, require_membership
 from expense_tracker.errors import InvalidData, NotFound
 from expense_tracker.models import Group, Receipt
 from expense_tracker.schemas import ExpenseRead, ExpenseWithReceipt
-from expense_tracker.services import create_expense, get_expense, replace_receipt_items
+from expense_tracker.services import (
+    begin_item_split_expense,
+    create_expense,
+    get_expense,
+    replace_receipt_items,
+    save_item_split,
+)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_REQUEST_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 256 * 1024
@@ -41,11 +47,35 @@ def create_with_receipt(
 ) -> ExpenseRead:
     require_membership(session, group_id, access)
     content, mime_type = decode_image(data.image_base64)
-    expense = create_expense(session, group_id, data.expense, access)
     if data.items and not session.scalar(
         select(Group.receipt_item_categories_enabled).where(Group.id == group_id)
     ):
         raise InvalidData("Kategoryzacja pozycji jest wyłączona w tej grupie.")
+    if data.expense.split_mode == "items":
+        if not data.items:
+            raise InvalidData(
+                "Podział według pozycji wymaga co najmniej jednej pozycji."
+            )
+        expense_row = begin_item_split_expense(session, group_id, data.expense, access)
+        session.add(
+            Receipt(
+                expense_id=expense_row.id,
+                group_id=group_id,
+                mime_type=mime_type,
+                content=content,
+            )
+        )
+        session.flush()
+        replace_receipt_items(
+            session,
+            expense_row.id,
+            data.items,
+            expense_row.total_minor,
+            match_total=False,
+        )
+        save_item_split(session, expense_row, data.expense)
+        return get_expense(session, group_id, expense_row.id, access)
+    expense = create_expense(session, group_id, data.expense, access)
     session.add(
         Receipt(
             expense_id=expense.id,

@@ -251,10 +251,47 @@ class ReceiptItem(Base):
     category: Mapped[Category] = relationship()
 
 
+class ReceiptItemAssignment(Base):
+    """People who share one receipt item. The final grosze live in equal_shares."""
+
+    __tablename__ = "receipt_item_assignments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["expense_id", "position"],
+            ["receipt_items.expense_id", "receipt_items.position"],
+            name="fk_receipt_item_assignments_item",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["expense_id", "participant_id"],
+            [
+                "expense_participants.expense_id",
+                "expense_participants.participant_id",
+            ],
+            name="fk_receipt_item_assignments_participant",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "ix_receipt_item_assignments_participant",
+            "expense_id",
+            "participant_id",
+        ),
+    )
+
+    expense_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    participant_id: Mapped[UUID] = mapped_column(primary_key=True)
+
+
 class Expense(Base):
     receipt_items: Mapped[list[ReceiptItem]] = relationship(
         primaryjoin=lambda: Expense.id == foreign(ReceiptItem.expense_id),
         order_by=ReceiptItem.position,
+        viewonly=True,
+    )
+    item_assignments: Mapped[list[ReceiptItemAssignment]] = relationship(
+        primaryjoin=lambda: Expense.id == foreign(ReceiptItemAssignment.expense_id),
+        order_by=ReceiptItemAssignment.position,
         viewonly=True,
     )
 
@@ -270,7 +307,9 @@ class Expense(Base):
             "(status = 'voided' AND voided_at IS NOT NULL AND voided_by_user_id IS NOT NULL)",
             name="ck_expenses_void_state",
         ),
-        CheckConstraint("split_mode = 'equal'", name="ck_expenses_split_mode"),
+        CheckConstraint(
+            "split_mode IN ('equal', 'items')", name="ck_expenses_split_mode"
+        ),
         ForeignKeyConstraint(
             ["group_id"],
             ["groups.id"],
@@ -382,6 +421,8 @@ class ExpenseParticipant(Base):
 
 
 class EqualShare(Base):
+    """Final per-person cost in grosze for both equal and item splits."""
+
     __tablename__ = "equal_shares"
     __table_args__ = (
         ForeignKeyConstraint(

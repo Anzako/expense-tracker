@@ -97,6 +97,7 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 - Wskazanie jednej osoby przypisuje jej cały koszt produktu.
 - Wskazanie kilku osób pozwala podzielić produkt równo między nie.
 - Nieprzypisana pozycja jest dzielona równo między wszystkich uczestników danego wydatku. To domyślna reguła podziału, nie automatyczne rozpoznawanie konsumentów.
+- **Decyzja z 2026-11-14:** formularz „Podział według pozycji” startuje od zaznaczenia wszystkich uczestników wydatku. Zapis wymaga co najmniej jednej osoby przy pozycji i utrwala ten wybór. Późniejsza zmiana składu grupy nie przelicza starego paragonu. Reszta groszy pozycji idzie do pierwszych osób według kolejności uczestników wydatku.
 - Uprawniony uczestnik grupy może ręcznie wykonać przypisania; patrz sekcja uprawnień i otwartych decyzji.
 
 ### Według ilości
@@ -121,6 +122,7 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 - Rabat przypisany do konkretnego produktu zmniejsza koszt ponoszony przez osoby, którym przypisano ten produkt.
 - Rabat na cały paragon może być dzielony równo albo proporcjonalnie. Użytkownik chce mieć obie możliwości.
 - Dokładna podstawa proporcji, grono odbiorców rabatu ogólnego i domyślna metoda wymagają doprecyzowania przed implementacją.
+- **Decyzja z 2026-11-14 dla podziału według pozycji:** różnica między kwotą wydatku a sumą pozycji (rabat ogólny, dopłata albo zaokrąglenie) jest rozdzielana proporcjonalnie do sumy pozycji każdej osoby, metodą największej reszty. Remis rozstrzyga wcześniejsza osoba na liście uczestników wydatku. Osobny wybór „równo albo proporcjonalnie” nie jest jeszcze w interfejsie. Rabat już wliczony w cenę pozycji nie jest odejmowany drugi raz.
 - Nie pomijamy rabatów ani nie naliczamy ich podwójnie, gdy kwota pozycji jest już po rabacie.
 - Weryfikujemy zgodność pozycji, rabatów i sumy paragonu. Nie ukrywamy różnic przez automatyczne dopisywanie brakujących pozycji.
 - Reguły dla napiwków, dostawy, opłat serwisowych, kaucji i zwrotów nie zostały jeszcze ustalone.
@@ -155,7 +157,7 @@ Obowiązują zasady [AGENTS.md](AGENTS.md), w szczególności:
 
 - Kwoty zapisujemy jako całkowite grosze. Nie używamy `float` do obliczeń pieniężnych.
 - Ilości ważone wymagają dokładnej reprezentacji, jeśli są wykorzystywane przy sprawdzaniu ceny; nie dzielimy ich między osoby według masy.
-- Suma udziałów musi być dokładnie równa kosztowi do rozdzielenia. Rozdział reszt groszowych ma być deterministyczny i widoczny w podglądzie. Konkretny porządek przydziału reszt nie jest jeszcze wybrany.
+- Suma udziałów musi być dokładnie równa kosztowi do rozdzielenia. Rozdział reszt groszowych ma być deterministyczny i widoczny w podglądzie. Dla równego podziału i dla każdej pozycji pierwsze `kwota % n` osób według kolejności listy dostaje po jednym groszu. Dla różnicy między kwotą wydatku a sumą pozycji dodatkowy grosz dostaje największa część ułamkowa, a przy remisie wcześniejsza osoba.
 - Edycja zatwierdzonego wydatku musi aktualizować odpowiadające mu udziały i salda spójnie, bez podwójnego naliczania.
 - Zmiany schematu bazy wykonujemy migracjami Alembic. Logika biznesowa trafia do serwisów, a schematy API są oddzielone od modeli bazy.
 - Walidujemy przesyłane pliki i ograniczamy dostęp do paragonów. Formaty, rozmiary i retencję ustalimy podczas implementacji przesyłania zdjęć.
@@ -194,10 +196,10 @@ Pozostałe kwestie:
 1. Akceptacja zaproszeń, wyszukiwanie kont i późniejsze łączenie ręcznego uczestnika z kontem.
 2. Uprawnienia do zmiany przypisań cudzych wydatków, usuwania, spłat i oglądania zdjęć; szczegóły konfigurowania ról.
 3. Podział częściowo przypisanej ilości sztuk i ewentualne mieszanie metod w jednej pozycji.
-4. Domyślna metoda i dokładne reguły rabatu na cały paragon.
-5. Obsługa niespójnej sumy, opłat dodatkowych, kaucji, zwrotów i nadpłat.
+4. Domyślna metoda i dokładne reguły rabatu na cały paragon. Dla podziału według pozycji różnica sumy jest już proporcjonalna do sumy pozycji; wybór metody równej dla tej różnicy nadal nie jest w interfejsie.
+5. Obsługa niespójnej sumy, opłat dodatkowych, kaucji, zwrotów i nadpłat. Różnica sumy przy podziale według pozycji jest rozdzielana, a nie ukrywana. Pozostałe opłaty nadal nie mają osobnego modelu.
 6. Rozszerzenia słownika kategorii na podstawie rzeczywistych odczytów.
-7. Dokładny algorytm reszt groszowych i propozycji przelewów.
+7. Dokładny algorytm reszt groszowych i propozycji przelewów. Reszty pozycji i różnicy są opisane wyżej. Propozycje przelewów nadal łączą dłużników i wierzycieli w kolejności utworzenia uczestnika.
 8. Zachowanie przy opuszczeniu grupy z nierozliczonym saldem i zamykaniu wyjazdu.
 9. Dostępność szkiców dla innych członków, przechowywanie/retencja zdjęć i historia zmian.
 10. Wydatki między dwiema osobami poza grupą — dotychczas potwierdzono grupy, nie osobny tryb bez grup.

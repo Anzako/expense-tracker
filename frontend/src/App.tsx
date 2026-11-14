@@ -19,8 +19,10 @@ import type {
   ExpenseInput,
   ExpenseParticipant,
   Group,
+  ItemAssignment,
   Participant,
   ReceiptItem,
+  SplitMode,
 } from "./api";
 import {
   GroupSettings,
@@ -46,6 +48,7 @@ import {
   groupKindLabel,
   selectedGroupId,
 } from "./groups";
+import { itemSplitShares } from "./itemSplit";
 import { equalAmounts, formatMoney, minorToInput, parseAmount } from "./money";
 import {
   activeNameTaken,
@@ -78,7 +81,15 @@ type Expense = {
   canEdit: boolean;
   paidByMe: boolean;
   participants: ExpenseParticipant[];
+  splitMode: SplitMode;
+  itemAssignments: ItemAssignment[];
 };
+
+function resolvedAssignees(row: ItemDraft, selected: string[]): string[] {
+  const explicit = row.assignees?.filter((id) => selected.includes(id));
+  if (explicit && explicit.length) return explicit;
+  return [...selected];
+}
 function formatLocalDate(day: Date): string {
   return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 }
@@ -253,11 +264,16 @@ function ExpenseForm({
   const [useItems, setUseItems] = useState(
     initial ? initial.items.length > 0 : Boolean(canCategorize),
   );
+  const [splitMode, setSplitMode] = useState<SplitMode>(
+    initial?.splitMode === "items" ? "items" : "equal",
+  );
   const [items, setItems] = useState<ItemDraft[]>(
     () =>
-      initial?.items.map((item) => ({
+      initial?.items.map((item, index) => ({
         ...item,
         amount: minorToInput(item.amount_minor, true),
+        assignees: initial.itemAssignments.find((row) => row.position === index)
+          ?.participant_ids,
       })) ?? [],
   );
   const [dateInput, setDateInput] = useState(
@@ -290,13 +306,57 @@ function ExpenseForm({
   const names = new Map(people.map((person) => [person.id, person.name]));
   const selected =
     chosen?.filter((id) => names.has(id)) ?? people.map((person) => person.id);
+  const itemSplit = useItems && items.length > 0 && splitMode === "items";
   let shares: number[] = [];
-  if (selected.length > 0) {
+  if (!itemSplit && selected.length > 0) {
     try {
       shares = equalAmounts(parseAmount(amountInput), selected.length);
     } catch {
       // The amount may be incomplete while the user is typing.
     }
+  }
+  let itemPreview: { id: string; amount: number }[] = [];
+  let itemGap: number | null = null;
+  let itemPreviewError = "";
+  if (itemSplit && selected.length > 0) {
+    try {
+      const amounts = items.map((row) => parseAmount(row.amount, true));
+      const total = parseAmount(amountInput);
+      itemGap = total - amounts.reduce((sum, amount) => sum + amount, 0);
+      itemPreview = itemSplitShares(
+        amounts,
+        items.map((row) => resolvedAssignees(row, selected)),
+        selected,
+        total,
+      ).map((amount, index) => ({ id: selected[index], amount }));
+    } catch (err) {
+      if (err instanceof Error && !err.message.startsWith("Wpisz kwotę")) {
+        itemPreviewError = err.message;
+      }
+    }
+  }
+  function changeParticipants(next: string[]) {
+    setChosen(next);
+    setItems((rows) =>
+      rows.map((row) => {
+        if (!row.assignees) return row;
+        const kept = row.assignees.filter((id) => next.includes(id));
+        if (kept.length === row.assignees.length) return row;
+        return { ...row, assignees: kept.length ? kept : [...next] };
+      }),
+    );
+  }
+  function toggleAssignee(index: number, personId: string, checked: boolean) {
+    setItems((rows) =>
+      rows.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const current = resolvedAssignees(row, selected);
+        const next = checked
+          ? [...current, personId]
+          : current.filter((id) => id !== personId);
+        return next.length ? { ...row, assignees: next } : row;
+      }),
+    );
   }
   const pinnedId = payerField.payerId;
   const pinnedLabel = payerField.query;
@@ -420,11 +480,20 @@ function ExpenseForm({
       if (receiptMode && !receiptFile)
         throw new Error("Wybierz zdjęcie paragonu.");
       const confirmed = useItems ? confirmedItems(items) : [];
+      const mode: SplitMode = itemSplit ? "items" : "equal";
       const difference = useItems ? receiptDifference(items, amountInput) : 0;
-      if (difference)
+      if (mode === "equal" && difference)
         throw new Error(
           `Różnica wynosi ${difference} gr. Popraw pozycje lub wybierz jedną kategorię.`,
         );
+      if (mode === "items") {
+        itemSplitShares(
+          confirmed.map((item) => item.amount_minor),
+          items.map((row) => resolvedAssignees(row, selected)),
+          selected,
+          amount,
+        );
+      }
       await onSave(
         {
           title,
@@ -432,8 +501,15 @@ function ExpenseForm({
           purchase_date: date,
           category: String(data.get("category")),
           ...payer,
-          split_mode: "equal",
+          split_mode: mode,
           participant_ids: selected,
+          ...(mode === "items"
+            ? {
+                item_assignments: items.map((row) => ({
+                  participant_ids: resolvedAssignees(row, selected),
+                })),
+              }
+            : {}),
         },
         receiptFile ?? undefined,
         receiptMode || initial?.hasReceipt ? confirmed : undefined,
@@ -560,7 +636,11 @@ function ExpenseForm({
             Jak przypisać kategorie?
             <select
               value={useItems ? "items" : "whole"}
-              onChange={(event) => setUseItems(event.target.value === "items")}
+              onChange={(event) => {
+                const next = event.target.value === "items";
+                setUseItems(next);
+                if (!next) setSplitMode("equal");
+              }}
             >
               <option value="items">Osobno dla produktów</option>
               <option value="whole">Jedna kategoria dla całego paragonu</option>
@@ -636,11 +716,28 @@ function ExpenseForm({
             {payerHint}
           </p>
         </div>
+        {itemSplit || (useItems && items.length > 0) ? (
+          <label>
+            Jak podzielić koszt?
+            <select
+              value={itemSplit ? "items" : "equal"}
+              onChange={(event) =>
+                setSplitMode(event.target.value === "items" ? "items" : "equal")
+              }
+            >
+              <option value="equal">Równy podział</option>
+              <option value="items">Podział według pozycji</option>
+            </select>
+          </label>
+        ) : null}
         <fieldset className="expense-split" disabled={saving}>
-          <legend>Równy podział kosztu</legend>
+          <legend>
+            {itemSplit ? "Uczestnicy wydatku" : "Równy podział kosztu"}
+          </legend>
           <p className="payer-hint">
-            Zaznacz osoby, które dzielą koszt. Płatnik może pozostać poza
-            podziałem.
+            {itemSplit
+              ? "Te osoby biorą udział w wydatku. Niżej wskaż, kto płaci za każdą pozycję. Płatnik może pozostać poza podziałem."
+              : "Zaznacz osoby, które dzielą koszt. Płatnik może pozostać poza podziałem."}
           </p>
           {people.map((person) => (
             <label key={person.id}>
@@ -648,7 +745,7 @@ function ExpenseForm({
                 type="checkbox"
                 checked={selected.includes(person.id)}
                 onChange={(event) =>
-                  setChosen(
+                  changeParticipants(
                     event.target.checked
                       ? [...selected, person.id]
                       : selected.filter((id) => id !== person.id),
@@ -678,6 +775,76 @@ function ExpenseForm({
             </div>
           )}
         </fieldset>
+        {itemSplit && (
+          <fieldset className="expense-split" disabled={saving}>
+            <legend>Podział według pozycji</legend>
+            <p className="payer-hint">
+              Zaznacz jedną lub kilka osób przy każdej pozycji. Na początku
+              pozycja jest wspólna dla wszystkich uczestników wydatku.
+            </p>
+            {items.map((row, index) => {
+              const chosenPeople = resolvedAssignees(row, selected);
+              let amountLabel = "";
+              try {
+                amountLabel = formatMoney(parseAmount(row.amount, true));
+              } catch {
+                // The amount may be incomplete while the user is typing.
+              }
+              return (
+                <div key={index} className="item-assignment">
+                  <p>
+                    <strong>{row.name.trim() || `Pozycja ${index + 1}`}</strong>
+                    {amountLabel ? ` · ${amountLabel}` : ""}
+                  </p>
+                  <div className="item-assignees">
+                    {selected.map((id) => (
+                      <label key={id}>
+                        <input
+                          type="checkbox"
+                          checked={chosenPeople.includes(id)}
+                          onChange={(event) =>
+                            toggleAssignee(index, id, event.target.checked)
+                          }
+                        />
+                        {names.get(id)}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {itemPreviewError && (
+              <p className="form-error" role="alert">
+                {itemPreviewError}
+              </p>
+            )}
+            {itemPreview.length > 0 && (
+              <div className="split-preview">
+                <strong>Kwota na osobę</strong>
+                <ol>
+                  {itemPreview.map((share) => (
+                    <li key={share.id}>
+                      {names.get(share.id)}:{" "}
+                      <strong>{formatMoney(share.amount)}</strong>
+                    </li>
+                  ))}
+                </ol>
+                {itemGap !== null && itemGap !== 0 && (
+                  <p className="payer-hint">
+                    {itemGap > 0
+                      ? `Kwota wydatku jest większa od sumy pozycji o ${formatMoney(itemGap)}. Ta różnica jest doliczana proporcjonalnie do sumy pozycji każdej osoby.`
+                      : `Suma pozycji jest większa od kwoty wydatku o ${formatMoney(-itemGap)}. Ta różnica jest odejmowana proporcjonalnie do sumy pozycji każdej osoby.`}
+                  </p>
+                )}
+                <p className="payer-hint">
+                  Pozycja dzieli się równo. Dodatkowe grosze dostają pierwsze
+                  osoby na liście uczestników. Przy równej części ułamkowej
+                  różnicy grosz dostaje wcześniejsza osoba.
+                </p>
+              </div>
+            )}
+          </fieldset>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -990,6 +1157,8 @@ export default function App() {
             canEdit: row.can_edit,
             paidByMe: row.paid_by_me,
             participants: row.participants,
+            splitMode: row.split_mode,
+            itemAssignments: row.item_assignments,
           })),
         );
         setError("");
@@ -1680,6 +1849,11 @@ export default function App() {
                                   <Icon name={c.icon} />
                                 </span>
                                 <strong>{expense.title}</strong>
+                                {expense.splitMode === "items" && (
+                                  <small className="split-note">
+                                    Podział według pozycji
+                                  </small>
+                                )}
                               </div>
                             </td>
                             <td>

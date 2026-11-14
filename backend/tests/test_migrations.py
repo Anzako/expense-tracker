@@ -426,3 +426,103 @@ def test_equal_split_backfills_existing_expense(migration_engine: Engine) -> Non
             ).scalar_one()
             == 101
         )
+
+
+def test_item_assignment_migration_keeps_equal_split_and_is_reversible(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "15ab3ed915d0")
+    group_id, payer_id, expense_id = uuid4(), uuid4(), uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name) VALUES (:id, 'Dom')"),
+            {"id": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_participants (id, group_id, display_name, name_key)
+                VALUES (:payer, :group, 'Ja', 'ja')
+            """),
+            {"payer": payer_id, "group": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO expenses (
+                    id, group_id, payer_participant_id, category_id,
+                    title, purchase_date, total_minor
+                )
+                SELECT :id, :group, :payer, id, 'Zakupy', CURRENT_DATE, 100
+                FROM categories WHERE name = 'Pozostałe'
+            """),
+            {"id": expense_id, "group": group_id, "payer": payer_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO expense_participants (
+                    expense_id, participant_id, group_id, allocation_order, name_snapshot
+                )
+                VALUES (:expense, :payer, :group, 0, 'Ja')
+            """),
+            {"expense": expense_id, "payer": payer_id, "group": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO equal_shares (expense_id, participant_id, amount_minor)
+                VALUES (:expense, :payer, 100)
+            """),
+            {"expense": expense_id, "payer": payer_id},
+        )
+    command.upgrade(config, "head")
+    with migration_engine.connect() as connection:
+        mode = connection.execute(
+            text("SELECT split_mode FROM expenses WHERE id = :id"),
+            {"id": expense_id},
+        ).scalar_one()
+        assert mode == "equal"
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM receipt_item_assignments")
+            ).scalar_one()
+            == 0
+        )
+        check = connection.execute(
+            text("""
+                SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                WHERE conname = 'ck_expenses_split_mode'
+            """)
+        ).scalar_one()
+        assert "items" in check
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE expenses SET split_mode = 'items' WHERE id = :id"),
+            {"id": expense_id},
+        )
+    with pytest.raises(Exception, match="item splits"):
+        command.downgrade(config, "15ab3ed915d0")
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE expenses SET split_mode = 'equal' WHERE id = :id"),
+            {"id": expense_id},
+        )
+    command.downgrade(config, "15ab3ed915d0")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT to_regclass('public.receipt_item_assignments')")
+            ).scalar_one()
+            is None
+        )
+        assert (
+            connection.execute(
+                text("SELECT split_mode, total_minor FROM expenses WHERE id = :id"),
+                {"id": expense_id},
+            ).one()
+        ) == ("equal", 100)
+        check = connection.execute(
+            text("""
+                SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                WHERE conname = 'ck_expenses_split_mode'
+            """)
+        ).scalar_one()
+        assert "items" not in check

@@ -19,7 +19,16 @@ test("lists expenses with and without receipt items", async (t) => {
   );
 
   assert.deepEqual(await listExpenses("group", "2026-11"), [
-    { ...legacyExpense, items: [] },
-    expenseWithItems,
+    {
+      ...legacyExpense,
+      items: [],
+      split_mode: "equal",
+      item_assignments: [],
+    },
+    {
+      ...expenseWithItems,
+      split_mode: "equal",
+      item_assignments: [],
+    },
   ]);
 });
