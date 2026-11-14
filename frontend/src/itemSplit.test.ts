@@ -60,6 +60,33 @@ test("gives a tied remainder grosz to the earlier person", () => {
   assert.deepEqual(shares, [2, 1]);
 });
 
+test("splits a three-person discount and gives a tied grosz to the earlier person", () => {
+  const shares = itemSplitShares(
+    [100, 200, 100],
+    [["a"], ["a", "b"], ["c"]],
+    ["a", "b", "c"],
+    350,
+  );
+  assert.deepEqual(shares, [175, 87, 88]);
+  assert.equal(
+    shares.reduce((sum, share) => sum + share, 0),
+    350,
+  );
+});
+
+test("gives none of a discount to a person who has no items", () => {
+  assert.deepEqual(itemSplitShares([100], [["a"]], ["a", "b"], 90), [90, 0]);
+});
+
+test("keeps every share non-negative when a discount exceeds one person's items", () => {
+  const shares = itemSplitShares([1, 100], [["a"], ["b"]], ["a", "b"], 1);
+  assert.deepEqual(shares, [0, 1]);
+  assert.equal(
+    shares.reduce((sum, share) => sum + share, 0),
+    1,
+  );
+});
+
 test("rejects a zero item total when the expense still has a cost", () => {
   assert.throws(
     () => itemSplitShares([0, 0], [["a"], ["b"]], ["a", "b"], 100),

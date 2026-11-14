@@ -1,10 +1,12 @@
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from PIL import Image
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -559,3 +561,169 @@ def test_item_assignment_migration_keeps_equal_split_and_is_reversible(
             """)
         ).scalar_one()
         assert "items" not in check
+
+
+def _png_bytes() -> bytes:
+    output = BytesIO()
+    Image.new("RGB", (1, 1)).save(output, format="PNG")
+    return output.getvalue()
+
+
+def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "15ab3ed915d0")
+    group_id, payer_id, other_id, expense_id = uuid4(), uuid4(), uuid4(), uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO groups (id, name, kind, currency) VALUES (:id, 'Dom', 'home', 'PLN')"
+            ),
+            {"id": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_participants (id, group_id, display_name, name_key)
+                VALUES (:payer, :group, 'Ja', 'ja'), (:other, :group, 'Ala', 'ala')
+            """),
+            {"payer": payer_id, "group": group_id, "other": other_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO expenses (
+                    id, group_id, payer_participant_id, category_id,
+                    title, purchase_date, total_minor, status
+                )
+                SELECT :id, :group, :payer, id, 'Zakupy sprzed migracji', CURRENT_DATE, 300,
+                       'confirmed'
+                FROM categories WHERE name = 'Pozostałe'
+            """),
+            {"id": expense_id, "group": group_id, "payer": payer_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO expense_participants (
+                    expense_id, participant_id, group_id, allocation_order, name_snapshot
+                )
+                VALUES
+                    (:expense, :payer, :group, 0, 'Ja'),
+                    (:expense, :other, :group, 1, 'Ala')
+            """),
+            {
+                "expense": expense_id,
+                "payer": payer_id,
+                "other": other_id,
+                "group": group_id,
+            },
+        )
+        connection.execute(
+            text("""
+                INSERT INTO equal_shares (expense_id, participant_id, amount_minor)
+                VALUES (:expense, :payer, 150), (:expense, :other, 150)
+            """),
+            {"expense": expense_id, "payer": payer_id, "other": other_id},
+        )
+        food = connection.execute(
+            text("SELECT id FROM categories WHERE name = 'Zakupy spożywcze'")
+        ).scalar_one()
+        connection.execute(
+            text("""
+                INSERT INTO receipts (expense_id, group_id, mime_type, content)
+                VALUES (:expense, :group, 'image/png', :content)
+            """),
+            {"expense": expense_id, "group": group_id, "content": _png_bytes()},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO receipt_items
+                    (expense_id, position, name, amount_minor, category_id)
+                VALUES
+                    (:expense, 0, 'Chleb', 100, :food),
+                    (:expense, 1, 'Mleko', 200, :food)
+            """),
+            {"expense": expense_id, "food": food},
+        )
+
+    def snapshot() -> tuple[object, ...]:
+        with migration_engine.connect() as connection:
+            expense = connection.execute(
+                text("""
+                    SELECT split_mode, total_minor, title,
+                           (SELECT count(*) FROM receipt_items WHERE expense_id = :id),
+                           (SELECT coalesce(sum(amount_minor), 0)
+                            FROM equal_shares WHERE expense_id = :id)
+                    FROM expenses WHERE id = :id
+                """),
+                {"id": expense_id},
+            ).one()
+            revision = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+            mode, total, title, items, share_sum = expense
+            return (mode, int(total), title, int(items), int(share_sum), revision)
+
+    command.upgrade(config, "head")
+    assert snapshot() == (
+        "equal",
+        300,
+        "Zakupy sprzed migracji",
+        2,
+        300,
+        "9f2c6b18e4a7",
+    )
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM receipt_item_assignments")
+            ).scalar_one()
+            == 0
+        )
+    command.downgrade(config, "15ab3ed915d0")
+    assert snapshot() == (
+        "equal",
+        300,
+        "Zakupy sprzed migracji",
+        2,
+        300,
+        "15ab3ed915d0",
+    )
+    command.upgrade(config, "head")
+    assert snapshot()[:5] == ("equal", 300, "Zakupy sprzed migracji", 2, 300)
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("""
+                INSERT INTO receipt_item_assignments
+                    (expense_id, position, participant_id)
+                VALUES (:expense, 0, :payer)
+            """),
+            {"expense": expense_id, "payer": payer_id},
+        )
+    with pytest.raises(Exception, match="item splits"):
+        command.downgrade(config, "15ab3ed915d0")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+            == "9f2c6b18e4a7"
+        )
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM receipt_item_assignments")
+            ).scalar_one()
+            == 1
+        )
+        assert snapshot()[:5] == ("equal", 300, "Zakupy sprzed migracji", 2, 300)
+    with migration_engine.begin() as connection:
+        connection.execute(text("DELETE FROM receipt_item_assignments"))
+    command.downgrade(config, "15ab3ed915d0")
+    command.upgrade(config, "head")
+    assert snapshot() == (
+        "equal",
+        300,
+        "Zakupy sprzed migracji",
+        2,
+        300,
+        "9f2c6b18e4a7",
+    )

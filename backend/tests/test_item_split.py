@@ -27,6 +27,16 @@ def test_item_shares_cover_remainders_discounts_and_single_person_items() -> Non
     assert item_split_shares([1, 1], [[0], [1]], 2, 3) == [2, 1]
     assert item_split_shares([101], [[1, 0]], 2, 101) == [51, 50]
     assert item_split_shares([100], [[0]], 1, 90) == [90]
+    # Three people, 50 grosz discount. The tied remainder goes to the earlier person.
+    assert item_split_shares([100, 200, 100], [[0], [0, 1], [2]], 3, 350) == [
+        175,
+        87,
+        88,
+    ]
+    # A person with no items receives none of the discount.
+    assert item_split_shares([100], [[0]], 2, 90) == [90, 0]
+    # A discount larger than one person's items still stays non-negative.
+    assert item_split_shares([1, 100], [[0], [1]], 2, 1) == [0, 1]
     shares = item_split_shares([10, 10], [[0], [1, 2]], 3, 20)
     assert shares == [10, 5, 5]
     assert sum(shares) == 20
@@ -376,3 +386,144 @@ def test_item_split_requires_group_membership_and_edit_rights(
         assert outsider.put(url, json={**expense, "version": 1}).status_code == 403
         assert client.get(url).json() == saved
         assert client.get(f"/api/groups/{uuid4()}/balances").status_code == 404
+
+
+def test_payer_outside_item_split_is_credited_in_full(client: TestClient) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    root = f"/api/groups/{group['id']}"
+    ja = client.get(f"{root}/participants").json()[0]["id"]
+    ala = client.post(f"{root}/participants", json={"display_name": "Ala"}).json()["id"]
+    bartek = client.post(
+        f"{root}/participants", json={"display_name": "Bartek"}
+    ).json()["id"]
+    created = client.post(
+        f"{root}/expenses/with-receipt",
+        json={
+            "expense": {
+                "title": "Sklep",
+                "total_minor": 250,
+                "category": "Pozostałe",
+                "purchase_date": date.today().isoformat(),
+                "payer_participant_id": bartek,
+                "split_mode": "items",
+                "participant_ids": [ja, ala],
+                "item_assignments": [
+                    {"participant_ids": [ja]},
+                    {"participant_ids": [ala, ja]},
+                ],
+            },
+            "image_base64": _png(),
+            "items": _items(),
+        },
+    )
+    assert created.status_code == 201, created.text
+    shares = {
+        row["participant_id"]: row["amount_minor"]
+        for row in created.json()["equal_shares"]
+    }
+    assert shares == {ja: 167, ala: 83}
+    balances = {
+        row["participant_id"]: row["balance_minor"]
+        for row in client.get(f"{root}/balances").json()["balances"]
+    }
+    assert balances == {ja: "-167", ala: "-83", bartek: "250"}
+
+
+def test_retired_item_split_participant_stays_in_history(client: TestClient) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    root = f"/api/groups/{group['id']}"
+    ja = client.get(f"{root}/participants").json()[0]["id"]
+    ala = client.post(f"{root}/participants", json={"display_name": "Ala"}).json()["id"]
+    expense = {
+        "title": "Sklep",
+        "total_minor": 250,
+        "category": "Pozostałe",
+        "purchase_date": date.today().isoformat(),
+        "payer_participant_id": ja,
+        "split_mode": "items",
+        "participant_ids": [ja, ala],
+        "item_assignments": [
+            {"participant_ids": [ja]},
+            {"participant_ids": [ala, ja]},
+        ],
+    }
+    created = client.post(
+        f"{root}/expenses/with-receipt",
+        json={"expense": expense, "image_base64": _png(), "items": _items()},
+    )
+    assert created.status_code == 201, created.text
+    saved = created.json()
+    assert client.post(f"{root}/participants/{ala}/retire?version=1").status_code == 200
+    balances = {
+        row["participant_id"]: row
+        for row in client.get(f"{root}/balances").json()["balances"]
+    }
+    assert balances[ja]["balance_minor"] == "83"
+    assert balances[ala]["balance_minor"] == "-83"
+    assert balances[ala]["retired"] is True
+    edited = client.put(
+        f"{root}/expenses/{saved['id']}",
+        json={**expense, "version": saved["version"], "title": "Po wycofaniu"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert {
+        row["participant_id"]: row["amount_minor"]
+        for row in edited.json()["equal_shares"]
+    } == {ja: 167, ala: 83}
+    rejected = client.post(
+        f"{root}/expenses/with-receipt",
+        json={
+            "expense": expense,
+            "image_base64": _png(),
+            "items": _items(),
+        },
+    )
+    assert rejected.status_code == 422
+    assert client.get(f"{root}/expenses/{saved['id']}").json()["title"] == (
+        "Po wycofaniu"
+    )
+
+
+def test_item_split_rejects_non_integer_money(client: TestClient) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    root = f"/api/groups/{group['id']}"
+    payer = client.get(f"{root}/participants").json()[0]["id"]
+    expense = {
+        "title": "Sklep",
+        "total_minor": 300,
+        "category": "Pozostałe",
+        "purchase_date": date.today().isoformat(),
+        "payer_participant_id": payer,
+        "split_mode": "items",
+        "participant_ids": [payer],
+        "item_assignments": [
+            {"participant_ids": [payer]},
+            {"participant_ids": [payer]},
+        ],
+    }
+    created = client.post(
+        f"{root}/expenses/with-receipt",
+        json={"expense": expense, "image_base64": _png(), "items": _items()},
+    )
+    assert created.status_code == 201, created.text
+    saved = created.json()
+    url = f"{root}/expenses/{saved['id']}"
+    items = _items()
+    for body in (
+        {**expense, "version": saved["version"], "total_minor": 300.0, "items": items},
+        {**expense, "version": saved["version"], "total_minor": 300.5, "items": items},
+        {**expense, "version": saved["version"], "total_minor": True, "items": items},
+        {**expense, "version": saved["version"], "total_minor": "300", "items": items},
+        {
+            **expense,
+            "version": saved["version"],
+            "items": [{**items[0], "amount_minor": 100.5}, items[1]],
+        },
+        {
+            **expense,
+            "version": saved["version"],
+            "items": [{**items[0], "amount_minor": "100"}, items[1]],
+        },
+    ):
+        assert client.put(url, json=body).status_code == 422
+        assert client.get(url).json() == saved
