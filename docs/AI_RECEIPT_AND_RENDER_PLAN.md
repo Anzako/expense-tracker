@@ -1,6 +1,6 @@
 # Plan prac: Anthropic API, następnie Render
 
-Status: **etap 1 jest w `main`. 11 listopada 2026 r. zapisano testowe wdrożenie OCR w przeglądarce na Renderze z osobną bazą Neon (gałąź `codex/render-neon`); instrukcja jest w `backend/README.md`. Etapy 0 oraz 2–4 pozostają do wykonania, podobnie jak konto testowe i zapis paragonu z telefonu na tym wdrożeniu.** Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
+Status: **etap 1 jest w `main`. 14 listopada 2026 r. kod etapu 2 (zabezpieczony endpoint) i przycisk „Odczytaj przez AI” z etapu 3 są w gałęzi roboczej; analiza pozostaje domyślnie wyłączona i nie była mierzona na prawdziwych paragonach. 11 listopada 2026 r. zapisano testowe wdrożenie OCR w przeglądarce na Renderze z osobną bazą Neon (gałąź `codex/render-neon`); instrukcja jest w `backend/README.md`. Etap 0 na komputerze właściciela, pomiar jakości (etap 4) i włączenie analizy na Renderze pozostają do wykonania, podobnie jak konto testowe i zapis paragonu z telefonu na tym wdrożeniu.** Data decyzji: 2026-11-07. Właściciel projektu wybrał kolejność: najpierw ulepszenie odczytu paragonów przez Anthropic API na istniejącej lokalnej aplikacji, potem testowe wdrożenie internetowe na Render.
 
 ## Punkt wyjścia
 
@@ -38,6 +38,8 @@ Status: **etap 1 jest w `main`. 11 listopada 2026 r. zapisano testowe wdrożenie
 
 **Gotowe, gdy:** analiza jest bezpiecznie wywoływana przez backend, a awaria AI nie modyfikuje wydatków ani sald.
 
+14 listopada 2026 r. endpoint, członkostwo, limity i mapowanie błędów są w kodzie. Awaria AI nie zapisuje wydatku. Nie dodano migracji.
+
 ### 3. React: opcjonalne „Analizuj przez AI”
 
 1. W istniejącym formularzu „Dodaj z paragonu” dodać osobny przycisk `Analizuj przez AI` obok lokalnego `Odczytaj paragon`. Nie wysyłać zdjęć do chmury automatycznie.
@@ -46,6 +48,8 @@ Status: **etap 1 jest w `main`. 11 listopada 2026 r. zapisano testowe wdrożenie
 4. Sprawdzać kwoty jako całkowite grosze; nie ukrywać różnicy między sumą pozycji a sumą paragonu. Zapis zdjęcia, pozycji i wydatku dopiero po świadomym zatwierdzeniu użytkownika.
 
 **Gotowe, gdy:** użytkownik może wybrać lokalny OCR albo AI, poprawić rezultat i bezpiecznie zapisać wydatek.
+
+14 listopada 2026 r. formularz ma przycisk „Odczytaj przez AI” (taka jest etykieta w interfejsie) obok „Odczytaj paragon”. Wynik wypełnia istniejący szkic. Zapis nadal wymaga zatwierdzenia.
 
 ### 4. Pomiar jakości i kosztu
 
@@ -98,4 +102,7 @@ Etap 0 na komputerze właściciela pozostaje niezweryfikowany. Nie zmieniano sch
 Poprawki PR #9 obsługują uszkodzoną odpowiedź HTTP 200, rozróżniają błędy dostawcy
 i sprawdzają limit Base64 przed wysyłką. Aktualny model domyślny i jego źródło
 opisuje [README backendu](../backend/README.md#opcjonalny-adapter-anthropic-etap-1).
-Następny zakres kodu to etap 2, obejmujący autoryzację, endpoint i limit wywołań.
+14 listopada 2026 r. dodano `POST /api/groups/{group_id}/receipts/analyze`,
+`GET /api/capabilities` i przycisk „Odczytaj przez AI” obok lokalnego Tesseracta.
+Szkic nie zapisuje wydatku. Testy używają fałszywego analizatora; marker `live_anthropic`
+zostaje pomijany. Następny zakres to etap 4: pomiar jakości i kosztu na własnych zdjęciach.

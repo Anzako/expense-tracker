@@ -1,12 +1,32 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-12. Kod testowego wdrożenia Render z Neonem z gałęzi `codex/render-neon` (commity `8440857` i `f7c9354`, oparte na `9c58e06`) jest przeniesiony na aktualny `main` (`6114638`). Nie ruszano lokalnej bazy właściciela i nie dodawano rewizji Alembic.
+Aktualizacja dokumentacji: 2026-11-14. Kod testowego wdrożenia Render z Neonem z gałęzi `codex/render-neon` (commity `8440857` i `f7c9354`, oparte na `9c58e06`) jest przeniesiony na aktualny `main` (`6114638`, późniejszy `main` to `90be7eb`). Nie ruszano lokalnej bazy właściciela i nie dodawano rewizji Alembic.
 
 Weryfikacja tego przeniesienia, na jednorazowym PostgreSQL 16.15 (Docker i obraz PostgreSQL 18 były niedostępne; to nie jest baza właściciela). Python 3.13.16 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
 
 - `uv run --locked --python 3.13 ruff check .` i `ruff format --check .`: przeszły (format: 52 pliki już zgodne).
 - `uv run --locked --python 3.13 pytest -q`: **185 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
 - Frontend: `npm test` **23 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+
+## Odczyt paragonu przez AI (2026-11-14)
+
+Zalogowany członek grupy może wysłać zdjęcie na `POST /api/groups/{group_id}/receipts/analyze` (multipart, pole `image`). Serwer sprawdza członkostwo, format JPG/PNG/WebP, limit 10 MB i 25 MP, a następnie zwraca szkic: tytuł i sprzedawcę, datę, sumę w całkowitych groszach, pozycje (nazwa, grosze, proponowana kategoria) i ostrzeżenia. Endpoint nie zapisuje wydatku, paragonu ani pozycji. Zapis nadal idzie istniejącą ścieżką „z paragonem” dopiero po zatwierdzeniu formularza.
+
+`GET /api/capabilities` zwraca `receipt_ai_enabled`. Przycisk „Odczytaj przez AI” w formularzu „Dodaj z paragonu” jest wyłączony, gdy dostawca to `disabled` albo brakuje klucza. Lokalny Tesseract zostaje. Zdjęcie idzie do Anthropic tylko po kliknięciu tego przycisku. Tekst przy przycisku mówi o wysyłce.
+
+Duży obraz jest zmniejszany przed wysyłką do modelu (Pillow, już używane do walidacji zdjęć; bez nowej biblioteki do grafiki). Plik większy niż 10 MB przeglądarka zmniejsza przed wstawieniem do formularza. `python-multipart` jest potrzebne, bo FastAPI tylko z nim czyta pole pliku. Limit własny to 8 analiz na użytkownika na minutę. Błędy dostawcy mają osobne komunikaty po polsku: wyłączenie 503, limit 429, za duży obraz 413, zły obraz 422, zły szkic 502. Log może zawierać liczby tokenów, nie obraz, treść paragonu ani klucz. Nazwy pozycji gubią nagłówek w rodzaju „PARAGON FISKALNY”, NIP i nazwę sklepu, gdy jest osobną pozycją.
+
+Włączenie lokalne: w niecommitowanym `.env` ustaw `RECEIPT_AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` i opcjonalnie `ANTHROPIC_MODEL`, potem uruchom backend ponownie. Przykład nazw zmiennych jest w `.env.example`.
+
+Po recenzji PR treść pliku jest odrzucana zanim serwer ją wczyta, gdy brak sesji albo `Content-Length` przekracza limit (10 MB obrazu plus 64 KB nagłówków). Dalszy odczyt strumienia urywa się na tym samym limicie. Członkostwo i licznik 8 prób na minutę są przed odczytem pliku; zły i za duży plik też zużywa próbę, a model przy przekroczonym limicie nie startuje. Po sprawdzeniu członkostwa połączenie z bazą jest zwalniane, a skalowanie i wywołanie analizatora idą przez pulę wątków. JPEG z orientacją EXIF jest obracany przed zmniejszeniem. Z pozycji wypadają także linie SUMA, RAZEM, PTU, VAT, Gotówka i Reszta; zostają produkty takie jak „Mleko 3,2%” i „Karta podarunkowa”. Uszkodzony multipart dostaje polski komunikat HTTP 400. `python-multipart` jest wymagany w wersji co najmniej 0.0.31. Przycisk AI w trakcie sprawdzania konfiguracji pokazuje „Sprawdzam dostępność AI…”.
+
+Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv`), Node.js 22.23.4:
+
+- `uv run ruff check .` i `uv run ruff format --check .`: przeszły (54 pliki).
+- `uv run pytest -q`: **211 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
+- Frontend: `npm test` **27 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+
+Nie mierzono jakości ani kosztu na prawdziwych paragonach. Analiza na Renderze pozostaje wyłączona, dopóki klucz nie zostanie ustawiony w panelu hostingu.
 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
@@ -16,7 +36,7 @@ Weryfikacja tego przeniesienia, na jednorazowym PostgreSQL 16.15 (Docker i obraz
 - Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`.
 - Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
 - Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy.
-- „Dodaj z paragonu” odczytuje polski tekst w przeglądarce i proponuje sumę, datę i kategorie produktów. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
+- „Dodaj z paragonu” odczytuje polski tekst w przeglądarce (Tesseract) albo, gdy backend ma włączone Anthropic, przyciskiem „Odczytaj przez AI”. Oba wyniki trafiają do tego samego edytowalnego formularza. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Sam odczyt AI nic nie zapisuje. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
 - Rozdzielanie kosztów produktów między osoby, automatyczne rozliczanie rabatów ogólnych, rejestrowanie spłat i synchronizacja offline pozostają do wdrożenia.
 - `backend/src/expense_tracker/render_app.py` serwuje zbudowany `frontend/dist` pod tym samym adresem co API. Aplikacja może połączyć się przez `DATABASE_URL` (pula), a Alembic przez `DATABASE_URL_UNPOOLED`. Dla hostów `*.neon.tech` wymuszane jest `sslmode=verify-full`. Lokalna konfiguracja `POSTGRES_*` zostaje. Adres usługi Render wchodzi do istniejącej listy `AUTH_ALLOWED_ORIGINS` ze zmiennej środowiska; w kodzie nie ma na sztywno nazwy hosta.
 
@@ -77,10 +97,11 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 
 1. Sprawdzić istniejące lokalne repozytorium, bazę i rewizję Alembic; wykonać kopię zapasową przed migracjami `7f3e0b92a6c4` i `15ab3ed915d0`. Nie nadpisywać lokalnych zmian ani danych.
 2. Dodać filtry roku i miesiąca w historii wydatków.
-3. Dodać zabezpieczony endpoint analizy i przycisk dobrowolnego wysłania zdjęcia do Claude; zachować lokalny Tesseract.
-4. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu.
+3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-14: poprawki po recenzji odczytu AI. Ciało żądania nie jest czytane przed sesją ani po zbyt dużym `Content-Length`. Pytest z PostgreSQL 16: 211 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend: 27 testów, lint, format i build. Płatnego wywołania nie było.
+- 2026-11-14: endpoint analizy paragonu i przycisk „Odczytaj przez AI”. Pytest z PostgreSQL 16: 203 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend na Node.js 22.23.4: 27 testów, lint, format i build. Płatnego wywołania nie było. Nie zmieniano schematu ani bazy właściciela.
 - 2026-11-12: przeniesiono wdrożenie Render/Neon na aktualny `main`. Pytest z PostgreSQL 16.15: 185 passed, 1 skipped (płatny test). Ruff przeszedł (52 pliki). Frontend na Node.js 22.23.4: 23 testy, lint, format i build. Płatnego wywołania nie było.
 - 2026-11-11: lista wydatków obsługuje starsze odpowiedzi API bez pola `items`. Na Node.js 24.20.0 przeszły 23 testy frontendu, lint, kontrola formatowania i build.
 - 2026-11-11: uruchomiono [Expense Tracker na Renderze](https://expense-tracker-anzako.onrender.com) na planie Free we Frankfurcie z gałęzi `codex/render-neon` (commit `8440857`). Frontend i API mają wspólny adres HTTPS, a baza działa w Neon. Strona główna, `/health` i model OCR odpowiedziały HTTP 200. Próba logowania z nieprawidłowymi danymi zwróciła HTTP 401. Do sprawdzenia pozostaje założenie konta i zapis przykładowego paragonu z telefonu.

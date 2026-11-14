@@ -263,6 +263,10 @@ function ExpenseForm({
   const [dateInput, setDateInput] = useState(
     initial?.date ?? (receiptMode ? "" : localDate),
   );
+  const [titleInput, setTitleInput] = useState(initial?.title ?? "");
+  const [categoryInput, setCategoryInput] = useState(
+    initial?.category ?? categories[0].name,
+  );
   const payerField = initialPayerField(
     participants,
     initial ? { payerId: initial.payerId, payer: initial.payer } : null,
@@ -486,19 +490,35 @@ function ExpenseForm({
           <ReceiptInput
             file={receiptFile}
             disabled={saving}
+            groupId={groupId}
             onFile={(file) => {
               setReceiptFile(file);
               setItems([]);
             }}
             suggestItems={receiptCategories}
-            onApply={({ totalMinor, date, items: suggested }) => {
-              if (suggested.length && !items.length)
+            onApply={({
+              totalMinor,
+              date,
+              items: suggested,
+              title,
+              category,
+              replace,
+            }) => {
+              if (title) setTitleInput(title);
+              if (category) setCategoryInput(category);
+              if (suggested.length && (replace || items.length === 0)) {
+                if (canCategorize) setUseItems(true);
                 setItems(
                   suggested.map((item) => ({
-                    ...item,
-                    amount: minorToInput(item.amount_minor, true),
+                    name: item.name,
+                    category: item.category,
+                    amount:
+                      item.amount_minor === null
+                        ? ""
+                        : minorToInput(item.amount_minor, true),
                   })),
                 );
+              }
               if (totalMinor !== undefined)
                 setAmountInput(minorToInput(totalMinor));
               if (date && date <= localDate) setDateInput(date);
@@ -515,7 +535,8 @@ function ExpenseForm({
             name="title"
             placeholder="np. Zakupy na kolację"
             maxLength={200}
-            defaultValue={initial?.title}
+            value={titleInput}
+            onChange={(event) => setTitleInput(event.target.value)}
             required
             autoFocus
           />
@@ -579,7 +600,11 @@ function ExpenseForm({
           {useItems
             ? "Kategoria całego wydatku (używana bez pozycji)"
             : "Kategoria"}
-          <select name="category" defaultValue={initial?.category}>
+          <select
+            name="category"
+            value={categoryInput}
+            onChange={(event) => setCategoryInput(event.target.value)}
+          >
             {categories.map((item) => (
               <option key={item.name}>{item.name}</option>
             ))}
