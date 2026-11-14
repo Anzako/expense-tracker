@@ -250,6 +250,9 @@ export function ReceiptInput({
           </button>
         </div>
       )}
+      {file && aiEnabled === null && (
+        <p className="payer-hint">Sprawdzam dostępność AI…</p>
+      )}
       {file && aiEnabled === false && (
         <p className="payer-hint">
           Odczyt przez AI jest wyłączony na tym serwerze.

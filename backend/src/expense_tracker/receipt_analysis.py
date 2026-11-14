@@ -104,8 +104,8 @@ _EXACT_HEADERS = {
 }
 _HEADER_PREFIX = re.compile(
     r"^(?:nip|bdo|regon|nr transakcji|numer transakcji|nr kasy|numer kasy|"
-    r"data sprzedazy|sprzedaz opodatkowana|do zaplaty|suma ptu|paragon fiskalny|"
-    r"paragon niefiskalny)\b"
+    r"data sprzedazy|sprzedaz opodatkowana|do zaplaty|paragon fiskalny|"
+    r"paragon niefiskalny|suma|razem|ptu|vat|podatek|gotowka|reszta|platnosc)\b"
 )
 _LEADING_PARAGON = re.compile(
     r"^(?:paragon\s+fiskalny|paragon\s+niefiskalny)\b[\s:.\-]*",

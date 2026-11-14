@@ -3,7 +3,7 @@ from binascii import Error
 from io import BytesIO
 from uuid import UUID
 
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session, undefer
 
@@ -32,7 +32,13 @@ def load_image(content: bytes) -> tuple[Image.Image, str]:
             image.load()
             if image.format not in FORMATS:
                 raise InvalidData("Wybierz poprawny obraz JPG, PNG lub WebP.")
-            loaded = image.copy()
+            oriented = ImageOps.exif_transpose(image)
+            source = image if oriented is None else oriented
+            try:
+                loaded = source.copy()
+            finally:
+                if source is not image:
+                    source.close()
             mime_type = FORMATS[image.format]
         return loaded, mime_type
     except InvalidData:

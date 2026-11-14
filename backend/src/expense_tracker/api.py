@@ -1,28 +1,26 @@
 from collections.abc import Callable
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    HTTPException,
-    Query,
-    Request,
-    Response,
-    UploadFile,
-)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from python_multipart.exceptions import FormParserError
+from python_multipart.multipart import MultipartParser, parse_options_header
 from sqlalchemy.orm import Session
 
-from expense_tracker.access import AccessContext, get_access_context, require_membership
+from expense_tracker.access import AccessContext, get_access_context
 from expense_tracker.anthropic_receipts import AnthropicReceiptAnalyzer
 from expense_tracker.auth_dependencies import protect_mutation
 from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
-from expense_tracker.receipt_ai import analyze_group_receipt, receipt_ai_enabled
+from expense_tracker.receipt_ai import (
+    consume_receipt_attempt,
+    draft_from_image,
+    receipt_ai_enabled,
+    require_group_member,
+)
 from expense_tracker.receipt_analysis import ReceiptAnalysisError
 from expense_tracker.receipts import (
     MAX_IMAGE_BYTES,
@@ -288,17 +286,123 @@ def post_expense_with_receipt(
     return expense
 
 
-async def read_uploaded_image(upload: UploadFile) -> bytes:
+# Whole multipart body, slightly above the 10 MB image so the part headers fit.
+ANALYZE_BODY_LIMIT = MAX_IMAGE_BYTES + 64 * 1024
+FORM_REJECTED = (
+    "Nie udało się odczytać przesłanego zdjęcia. Wyślij obraz JPG, PNG lub WebP."
+)
+
+
+def _content_length(request: Request) -> int | None:
+    raw = request.headers.get("content-length")
+    if raw is None:
+        return None
+    try:
+        length = int(raw)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Niepoprawny rozmiar żądania."
+        ) from None
+    if length < 0:
+        raise HTTPException(status_code=400, detail="Niepoprawny rozmiar żądania.")
+    return length
+
+
+async def read_capped_body(request: Request, limit: int) -> bytes:
+    """Stop at the cap. Do not keep reading after the body is already too large."""
+    announced = _content_length(request)
+    if announced is not None and announced > limit:
+        raise HTTPException(status_code=413, detail="Zdjęcie jest za duże.")
     content = bytearray()
-    while chunk := await upload.read(1024 * 1024):
-        if len(content) + len(chunk) > MAX_IMAGE_BYTES:
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > limit:
             raise HTTPException(status_code=413, detail="Zdjęcie jest za duże.")
         content.extend(chunk)
-    if not content:
+    return bytes(content)
+
+
+class _ImagePart:
+    """Keep the image field in memory. Never spool a receipt to disk."""
+
+    def __init__(self) -> None:
+        self._header_name = bytearray()
+        self._header_value = bytearray()
+        self._disposition = b""
+        self._capture = False
+        self.found = False
+        self.too_big = False
+        self.data = bytearray()
+
+    def on_part_begin(self) -> None:
+        self._capture = False
+        self._disposition = b""
+        self._header_name.clear()
+        self._header_value.clear()
+
+    def on_header_field(self, data: bytes, start: int, end: int) -> None:
+        self._header_name.extend(data[start:end])
+
+    def on_header_value(self, data: bytes, start: int, end: int) -> None:
+        self._header_value.extend(data[start:end])
+
+    def on_header_end(self) -> None:
+        if bytes(self._header_name).lower() == b"content-disposition":
+            self._disposition = bytes(self._header_value)
+        self._header_name.clear()
+        self._header_value.clear()
+
+    def on_headers_finished(self) -> None:
+        _mime, options = parse_options_header(self._disposition)
+        if options.get(b"name") == b"image":
+            self._capture = True
+            self.found = True
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        if not self._capture or self.too_big:
+            return
+        piece = data[start:end]
+        if len(self.data) + len(piece) > MAX_IMAGE_BYTES:
+            self.too_big = True
+            self.data.clear()
+            return
+        self.data.extend(piece)
+
+    def on_part_end(self) -> None:
+        self._capture = False
+
+    def callbacks(self) -> dict[str, object]:
+        return {
+            "on_part_begin": self.on_part_begin,
+            "on_part_data": self.on_part_data,
+            "on_part_end": self.on_part_end,
+            "on_header_field": self.on_header_field,
+            "on_header_value": self.on_header_value,
+            "on_header_end": self.on_header_end,
+            "on_headers_finished": self.on_headers_finished,
+        }
+
+
+def image_from_multipart(body: bytes, content_type: str | None) -> bytes:
+    if not body or not content_type:
+        raise HTTPException(status_code=400, detail=FORM_REJECTED)
+    try:
+        mime, params = parse_options_header(content_type)
+        boundary = params.get(b"boundary")
+        if mime != b"multipart/form-data" or not boundary:
+            raise FormParserError("boundary")
+        part = _ImagePart()
+        parser = MultipartParser(boundary, part.callbacks(), max_size=max(len(body), 1))
+        parser.write(body)
+        parser.finalize()
+    except FormParserError:
+        raise HTTPException(status_code=400, detail=FORM_REJECTED) from None
+    if part.too_big:
+        raise HTTPException(status_code=413, detail="Zdjęcie jest za duże.")
+    if not part.found or not part.data:
         raise HTTPException(
             status_code=422, detail="Wybierz poprawny obraz JPG, PNG lub WebP."
         )
-    return bytes(content)
+    return bytes(part.data)
 
 
 @router.post(
@@ -308,36 +412,31 @@ async def read_uploaded_image(upload: UploadFile) -> bytes:
 async def post_analyze_receipt(
     group_id: UUID,
     request: Request,
-    image: Annotated[UploadFile, File()],
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> ReceiptDraftRead:
-    """Return a draft. This route does not commit an expense, receipt or items."""
+    """Return a draft. Auth runs before the body is read. Nothing is saved."""
     try:
-        require_membership(session, group_id, access)
+        require_group_member(request.app.state.db_engine, group_id, access)
     except NotFound as exc:
         raise HTTPException(status_code=404, detail=exc.message) from exc
     except Forbidden as exc:
         raise HTTPException(status_code=403, detail=exc.message) from exc
-    content = await read_uploaded_image(image)
+    # The router session authenticated the user. Release it before image work.
+    session.close()
+    try:
+        consume_receipt_attempt(request.app.state.auth_limiter, access.user_id)
+    except ReceiptAnalysisError as exc:
+        raise _ai_http_error(exc) from None
+    body = await read_capped_body(request, ANALYZE_BODY_LIMIT)
+    image = image_from_multipart(body, request.headers.get("content-type"))
     analyzer = getattr(request.app.state, "receipt_analyzer", None)
     if analyzer is None:
         analyzer = AnthropicReceiptAnalyzer(request.app.state.settings)
     try:
-        return await analyze_group_receipt(
-            session,
-            group_id,
-            access,
-            content,
-            analyzer,
-            request.app.state.auth_limiter,
-        )
+        return await run_in_threadpool(draft_from_image, image, analyzer)
     except ReceiptAnalysisError as exc:
         raise _ai_http_error(exc) from None
-    except NotFound as exc:
-        raise HTTPException(status_code=404, detail=exc.message) from exc
-    except Forbidden as exc:
-        raise HTTPException(status_code=403, detail=exc.message) from exc
     except InvalidData as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
 

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from base64 import b64decode, b64encode
 from collections.abc import Iterator
@@ -19,6 +20,7 @@ from expense_tracker.anthropic_receipts import (
     STATUS_ERRORS,
     UNAVAILABLE,
 )
+from expense_tracker.api import ANALYZE_BODY_LIMIT, FORM_REJECTED
 from expense_tracker.models import Expense, Receipt, ReceiptItem
 from expense_tracker.receipt_ai import (
     RECEIPT_AI_PER_MINUTE,
@@ -146,6 +148,61 @@ def test_receipt_headers_are_removed_and_product_names_stay() -> None:
         "Chleb",
     ]
     assert cleaned.warnings == []
+
+
+def test_footer_amounts_are_not_items_and_products_stay() -> None:
+    names = [
+        "Mleko 3,2%",
+        "Chleb razowy",
+        "Karta podarunkowa",
+        "Nivea",
+        "SUMA 24,00",
+        "RAZEM 24,00",
+        "PTU A 23%",
+        "VAT 8%",
+        "Karta",
+        "Gotówka",
+        "Reszta 1,50",
+    ]
+    cleaned = without_receipt_headers(
+        sample_analysis(
+            total_minor=400,
+            items=[
+                {
+                    "name": name,
+                    "quantity": None,
+                    "amount_minor": 100,
+                    "discount_minor": None,
+                    "suggested_category": None,
+                }
+                for name in names
+            ],
+        )
+    )
+    assert [item.name for item in cleaned.items or []] == [
+        "Mleko 3,2%",
+        "Chleb razowy",
+        "Karta podarunkowa",
+        "Nivea",
+    ]
+
+
+def test_orientation_is_applied_before_downscaling() -> None:
+    photo = Image.new("RGB", (2000, 1000), "white")
+    exif = photo.getexif()
+    exif[274] = 6
+    buffer = BytesIO()
+    photo.save(buffer, format="JPEG", exif=exif)
+    raw = buffer.getvalue()
+    with Image.open(BytesIO(raw)) as original:
+        assert original.size == (2000, 1000)
+        assert original.getexif().get(274) == 6
+    encoded = fit_image_for_analysis(raw)
+    content, mime = decode_image(encoded)
+    assert mime == "image/jpeg"
+    with Image.open(BytesIO(content)) as upright:
+        assert upright.size == (800, 1600)
+        assert upright.getexif().get(274, 1) != 6
 
 
 def test_dropping_a_header_amount_keeps_the_sum_warning() -> None:
@@ -408,3 +465,162 @@ def test_anonymous_and_non_member_cannot_analyze(
     assert response.json()["detail"] == "Nie znaleziono grupy."
     assert fake_analyzer.calls == []
     assert row_counts(engine) == before
+
+
+def _asgi(
+    app: object,
+    path: str,
+    headers: list[tuple[bytes, bytes]],
+    chunks: list[bytes],
+) -> tuple[int, int]:
+    reads = {"count": 0}
+    status = {"code": 0}
+
+    async def receive() -> dict[str, object]:
+        index = reads["count"]
+        reads["count"] += 1
+        if index >= len(chunks):
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {
+            "type": "http.request",
+            "body": chunks[index],
+            "more_body": index < len(chunks) - 1,
+        }
+
+    async def send(message: dict[str, object]) -> None:
+        if message["type"] == "http.response.start":
+            status["code"] = int(message["status"])  # type: ignore[arg-type]
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": headers,
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 443),
+    }
+
+    async def run() -> None:
+        await app(scope, receive, send)  # type: ignore[operator]
+
+    asyncio.run(run())
+    return status["code"], reads["count"]
+
+
+def _member_headers(
+    client: TestClient, *, length: int | None = None
+) -> list[tuple[bytes, bytes]]:
+    token = client.cookies.get("expense_session")
+    headers = [
+        (b"content-type", b"multipart/form-data; boundary=bound"),
+        (b"x-csrf-protection", b"1"),
+        (b"cookie", f"expense_session={token}".encode()),
+    ]
+    if length is not None:
+        headers.append((b"content-length", str(length).encode()))
+    return headers
+
+
+def test_anonymous_upload_is_rejected_before_the_body_is_read(
+    client: TestClient,
+) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    path = f"/api/groups/{group['id']}/receipts/analyze"
+    status, reads = _asgi(
+        client.app,
+        path,
+        [
+            (b"content-type", b"multipart/form-data; boundary=bound"),
+            (b"content-length", b"2000000"),
+            (b"x-csrf-protection", b"1"),
+        ],
+        [b"x" * 1024],
+    )
+    assert status == 401
+    assert reads == 0
+
+
+def test_oversized_content_length_is_rejected_before_the_body_is_read(
+    client: TestClient,
+) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    path = f"/api/groups/{group['id']}/receipts/analyze"
+    status, reads = _asgi(
+        client.app,
+        path,
+        _member_headers(client, length=ANALYZE_BODY_LIMIT + 1),
+        [b"x" * 1024],
+    )
+    assert status == 413
+    assert reads == 0
+
+
+def test_stream_stops_when_the_body_passes_the_cap(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("expense_tracker.api.ANALYZE_BODY_LIMIT", 50)
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    path = f"/api/groups/{group['id']}/receipts/analyze"
+    status, reads = _asgi(
+        client.app,
+        path,
+        _member_headers(client),
+        [b"y" * 40, b"y" * 40, b"y" * 40, b"y" * 40],
+    )
+    assert status == 413
+    assert reads == 2
+
+
+def test_malformed_multipart_is_a_polish_client_error(
+    client: TestClient, fake_analyzer: FakeAnalyzer
+) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    response = client.post(
+        f"/api/groups/{group['id']}/receipts/analyze",
+        content=b"this is not a form",
+        headers={"content-type": "multipart/form-data; boundary=bound"},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == FORM_REJECTED
+    assert fake_analyzer.calls == []
+
+
+def test_rejected_files_count_and_the_model_stays_idle(
+    client: TestClient, fake_analyzer: FakeAnalyzer
+) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    url = f"/api/groups/{group['id']}/receipts/analyze"
+    for _ in range(RECEIPT_AI_PER_MINUTE):
+        rejected = client.post(
+            url, files=upload(b"not-an-image", "note.txt", "text/plain")
+        )
+        assert rejected.status_code == 422
+    blocked = client.post(url, files=upload())
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"] == "Zbyt wiele analiz paragonów. Spróbuj za minutę."
+    assert fake_analyzer.calls == []
+
+
+def test_database_connection_is_released_before_analysis(
+    client: TestClient, fake_analyzer: FakeAnalyzer
+) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+    engine = client.app.state.db_engine
+    observed: dict[str, int] = {}
+
+    async def analyze(image_base64: str) -> object:
+        observed["checked_out"] = engine.pool.checkedout()
+        fake_analyzer.calls.append(image_base64)
+        return fake_analyzer.result
+
+    fake_analyzer.analyze = analyze  # type: ignore[method-assign]
+    response = client.post(
+        f"/api/groups/{group['id']}/receipts/analyze", files=upload()
+    )
+    assert response.status_code == 200
+    assert observed["checked_out"] == 0

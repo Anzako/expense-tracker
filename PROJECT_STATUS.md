@@ -18,10 +18,12 @@ Duży obraz jest zmniejszany przed wysyłką do modelu (Pillow, już używane do
 
 Włączenie lokalne: w niecommitowanym `.env` ustaw `RECEIPT_AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` i opcjonalnie `ANTHROPIC_MODEL`, potem uruchom backend ponownie. Przykład nazw zmiennych jest w `.env.example`.
 
+Po recenzji PR treść pliku jest odrzucana zanim serwer ją wczyta, gdy brak sesji albo `Content-Length` przekracza limit (10 MB obrazu plus 64 KB nagłówków). Dalszy odczyt strumienia urywa się na tym samym limicie. Członkostwo i licznik 8 prób na minutę są przed odczytem pliku; zły i za duży plik też zużywa próbę, a model przy przekroczonym limicie nie startuje. Po sprawdzeniu członkostwa połączenie z bazą jest zwalniane, a skalowanie i wywołanie analizatora idą przez pulę wątków. JPEG z orientacją EXIF jest obracany przed zmniejszeniem. Z pozycji wypadają także linie SUMA, RAZEM, PTU, VAT, Gotówka i Reszta; zostają produkty takie jak „Mleko 3,2%” i „Karta podarunkowa”. Uszkodzony multipart dostaje polski komunikat HTTP 400. `python-multipart` jest wymagany w wersji co najmniej 0.0.31. Przycisk AI w trakcie sprawdzania konfiguracji pokazuje „Sprawdzam dostępność AI…”.
+
 Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv`), Node.js 22.23.4:
 
 - `uv run ruff check .` i `uv run ruff format --check .`: przeszły (54 pliki).
-- `uv run pytest -q`: **203 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
+- `uv run pytest -q`: **211 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
 - Frontend: `npm test` **27 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
 
 Nie mierzono jakości ani kosztu na prawdziwych paragonach. Analiza na Renderze pozostaje wyłączona, dopóki klucz nie zostanie ustawiony w panelu hostingu.
@@ -98,6 +100,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-14: poprawki po recenzji odczytu AI. Ciało żądania nie jest czytane przed sesją ani po zbyt dużym `Content-Length`. Pytest z PostgreSQL 16: 211 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend: 27 testów, lint, format i build. Płatnego wywołania nie było.
 - 2026-11-14: endpoint analizy paragonu i przycisk „Odczytaj przez AI”. Pytest z PostgreSQL 16: 203 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend na Node.js 22.23.4: 27 testów, lint, format i build. Płatnego wywołania nie było. Nie zmieniano schematu ani bazy właściciela.
 - 2026-11-12: przeniesiono wdrożenie Render/Neon na aktualny `main`. Pytest z PostgreSQL 16.15: 185 passed, 1 skipped (płatny test). Ruff przeszedł (52 pliki). Frontend na Node.js 22.23.4: 23 testy, lint, format i build. Płatnego wywołania nie było.
 - 2026-11-11: lista wydatków obsługuje starsze odpowiedzi API bez pola `items`. Na Node.js 24.20.0 przeszły 23 testy frontendu, lint, kontrola formatowania i build.
