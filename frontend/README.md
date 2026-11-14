@@ -50,7 +50,9 @@ Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i prop
 
 ## Dodawanie z paragonu
 
-Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj paragon”. Przejrzyj tekst i wstaw rozpoznaną sumę, datę i pozycje. Możesz poprawić pozycje, dopisać brakujące i wybrać kategorie dla nieznanych produktów. Przy równym podziale dopasuj sumę pozycji albo wybierz jedną kategorię dla całego paragonu. Przy podziale według pozycji różnica zostaje i jest rozdzielana między osoby. Właściciel może wyłączyć kategoryzację dla nowych paragonów w ustawieniach grupy. Silnik OCR i polski model są dostarczane z frontendem. Zdjęcie trafia na serwer dopiero przy zapisie wydatku. Członkowie grupy otwierają je przyciskiem „Paragon” na liście wydatków.
+Wybierz „Dodaj z paragonu”, wskaż JPG, PNG albo WebP i kliknij „Odczytaj paragon”. Przejrzyj tekst i wstaw rozpoznaną sumę, datę i pozycje. Obok jest „Odczytaj przez AI”. Zanim serwer odpowie, czy analiza jest włączona, przycisk jest nieaktywny i widać „Sprawdzam dostępność AI…”. Gdy analiza jest wyłączona, zostaje krótkie wyjaśnienie. Po włączeniu w `.env` backendu (`RECEIPT_AI_PROVIDER=anthropic` i `ANTHROPIC_API_KEY`, bez commitu tego pliku) kliknięcie wysyła zdjęcie do Anthropic i uzupełnia ten sam formularz: nazwę, sumę, datę, kategorię i pozycje. Ostrzeżenia, na przykład różnica sum, zostają na ekranie. Nic nie jest zapisane, dopóki nie zatwierdzisz formularza. Zapis używa dotychczasowej ścieżki wydatku ze zdjęciem. Ponowny odczyt, lokalny albo przez AI, zostawia przypisania osób przy pozycjach o tej samej nazwie.
+
+Możesz poprawić pozycje, dopisać brakujące i wybrać kategorie dla nieznanych produktów. Przy równym podziale dopasuj sumę pozycji albo wybierz jedną kategorię dla całego paragonu. Przy podziale według pozycji różnica zostaje i jest rozdzielana między osoby. Właściciel może wyłączyć kategoryzację dla nowych paragonów w ustawieniach grupy. Silnik OCR i polski model są dostarczane z frontendem. Zdjęcie większe niż 10 MB przeglądarka zmniejsza przed użyciem. Członkowie grupy otwierają zapisane zdjęcie przyciskiem „Paragon” na liście wydatków.
 
 ## Równy podział wydatku
 

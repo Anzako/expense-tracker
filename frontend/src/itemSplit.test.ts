@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { itemSplitShares } from "./itemSplit.ts";
+import { itemSplitShares, keptAssignees } from "./itemSplit.ts";
 
 const people = ["a", "b", "c"];
 
@@ -85,6 +85,15 @@ test("keeps every share non-negative when a discount exceeds one person's items"
     shares.reduce((sum, share) => sum + share, 0),
     1,
   );
+});
+
+test("keeps assignments when a new read repeats an item name", () => {
+  const previous = [
+    { name: "Chleb", assignees: ["ala"] },
+    { name: " Mleko ", assignees: ["ala", "ja"] },
+  ];
+  assert.deepEqual(keptAssignees(previous, "Mleko"), ["ala", "ja"]);
+  assert.equal(keptAssignees(previous, "Masło"), undefined);
 });
 
 test("rejects a zero item total when the expense still has a cost", () => {

@@ -1813,6 +1813,13 @@ main :is(input, textarea, select) {
   margin: 12px 0;
 }
 
+.receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 .receipt-input pre {
   max-height: 10rem;
   overflow: auto;

@@ -141,6 +141,8 @@ async function errorMessage(response: Response): Promise<string> {
 export const SESSION_EXPIRED = "expense-session-expired";
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isForm =
+    typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(path, {
     ...init,
     headers: {
@@ -148,7 +150,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.method && init.method !== "GET"
         ? { "X-CSRF-Protection": "1" }
         : {}),
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.body && !isForm ? { "Content-Type": "application/json" } : {}),
       ...init?.headers,
     },
   });
@@ -281,6 +283,45 @@ export async function createExpenseWithReceipt(
   return request("/api/groups/" + groupId + "/expenses/with-receipt", {
     method: "POST",
     body: JSON.stringify({ expense, image_base64: image, items }),
+  });
+}
+
+export type ReceiptAiItem = {
+  name: string | null;
+  amount_minor: number | null;
+  suggested_category: string | null;
+};
+
+export type ReceiptAiDraft = {
+  title: string | null;
+  merchant: string | null;
+  purchase_date: string | null;
+  total_minor: number | null;
+  items: ReceiptAiItem[];
+  warnings: string[];
+};
+
+export type AppCapabilities = {
+  receipt_ai_enabled: boolean;
+};
+
+export function receiptAiCapabilities(
+  signal?: AbortSignal,
+): Promise<AppCapabilities> {
+  return request("/api/capabilities", { signal });
+}
+
+export function analyzeReceipt(
+  groupId: string,
+  file: File,
+  signal?: AbortSignal,
+): Promise<ReceiptAiDraft> {
+  const body = new FormData();
+  body.append("image", file, file.name || "paragon.jpg");
+  return request("/api/groups/" + groupId + "/receipts/analyze", {
+    method: "POST",
+    body,
+    signal,
   });
 }
 

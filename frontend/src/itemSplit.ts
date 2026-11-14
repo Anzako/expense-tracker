@@ -1,5 +1,13 @@
 import { equalAmounts } from "./money.ts";
 
+/** Keep a person's assignment when a new read has the same item name. */
+export function keptAssignees(
+  previous: readonly { name: string; assignees?: string[] }[],
+  name: string,
+): string[] | undefined {
+  return previous.find((row) => row.name.trim() === name.trim())?.assignees;
+}
+
 /**
  * Per-person grosze for a receipt split by item.
  *

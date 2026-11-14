@@ -209,7 +209,7 @@ Poniższy model wielu plików pozostaje propozycją. Pierwszy wariant zapisuje o
 
 ### `ocr_runs` — próby lokalnego odczytu
 
-Pierwszy wariant OCR działa w przeglądarce i nie zapisuje surowego tekstu ani prób odczytu w bazie.
+Pierwszy wariant OCR działa w przeglądarce i nie zapisuje surowego tekstu ani prób odczytu w bazie. Opcjonalny odczyt Anthropic (`POST /api/groups/{group_id}/receipts/analyze`) też nie tworzy wiersza `ocr_runs`, paragonu ani wydatku. Zwraca tylko szkic do potwierdzenia.
 
 `id`, `receipt_file_id` FK, `status` (`queued`, `running`, `succeeded`, `failed`), `engine`, `engine_version`, `started_at`, `finished_at`, `result_json`, `error_code`.
 

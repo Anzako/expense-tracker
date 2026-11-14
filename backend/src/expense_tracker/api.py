@@ -2,17 +2,34 @@ from collections.abc import Callable
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from python_multipart.exceptions import FormParserError
+from python_multipart.multipart import MultipartParser, parse_options_header
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, get_access_context
+from expense_tracker.anthropic_receipts import AnthropicReceiptAnalyzer
 from expense_tracker.auth_dependencies import protect_mutation
 from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
 from expense_tracker.models import Group, GroupParticipant
-from expense_tracker.receipts import MAX_REQUEST_BYTES, create_with_receipt, get_receipt
+from expense_tracker.receipt_ai import (
+    consume_receipt_attempt,
+    draft_from_image,
+    receipt_ai_enabled,
+    require_group_member,
+)
+from expense_tracker.receipt_analysis import ReceiptAnalysisError
+from expense_tracker.receipts import (
+    MAX_IMAGE_BYTES,
+    MAX_REQUEST_BYTES,
+    create_with_receipt,
+    get_receipt,
+)
 from expense_tracker.schemas import (
+    AppCapabilities,
     ExpenseRead,
     ExpenseUpdate,
     ExpenseWithReceipt,
@@ -24,6 +41,7 @@ from expense_tracker.schemas import (
     ParticipantCreate,
     ParticipantRead,
     ParticipantRename,
+    ReceiptDraftRead,
 )
 from expense_tracker.services import (
     add_participant,
@@ -68,6 +86,33 @@ def _call[T](action: Callable[[], T]) -> T:
         raise HTTPException(status_code=409, detail=exc.message) from exc
     except InvalidData as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
+
+
+_AI_STATUS = {
+    "provider_disabled": 503,
+    "receipt_analysis_error": 503,
+    "provider_unavailable": 503,
+    "provider_auth": 503,
+    "provider_rate_limit": 429,
+    "user_rate_limit": 429,
+    "image_too_large": 413,
+    "provider_invalid_response": 502,
+    "provider_bad_request": 422,
+    "provider_error": 502,
+}
+
+
+def _ai_http_error(exc: ReceiptAnalysisError) -> HTTPException:
+    status = _AI_STATUS.get(exc.code, 502)
+    headers = {"Retry-After": "60"} if status == 429 else None
+    return HTTPException(status_code=status, detail=str(exc), headers=headers)
+
+
+@router.get("/capabilities", response_model=AppCapabilities)
+def get_capabilities(request: Request) -> AppCapabilities:
+    return AppCapabilities(
+        receipt_ai_enabled=receipt_ai_enabled(request.app.state.settings)
+    )
 
 
 @router.get("/groups", response_model=list[GroupRead])
@@ -239,6 +284,161 @@ def post_expense_with_receipt(
     expense = _call(lambda: create_with_receipt(session, group_id, access, payload))
     commit_session(session)
     return expense
+
+
+# Whole multipart body, slightly above the 10 MB image so the part headers fit.
+ANALYZE_BODY_LIMIT = MAX_IMAGE_BYTES + 64 * 1024
+FORM_REJECTED = (
+    "Nie udało się odczytać przesłanego zdjęcia. Wyślij obraz JPG, PNG lub WebP."
+)
+
+
+def _content_length(request: Request) -> int | None:
+    raw = request.headers.get("content-length")
+    if raw is None:
+        return None
+    try:
+        length = int(raw)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Niepoprawny rozmiar żądania."
+        ) from None
+    if length < 0:
+        raise HTTPException(status_code=400, detail="Niepoprawny rozmiar żądania.")
+    return length
+
+
+async def read_capped_body(request: Request, limit: int) -> bytes:
+    """Stop at the cap. Do not keep reading after the body is already too large."""
+    announced = _content_length(request)
+    if announced is not None and announced > limit:
+        raise HTTPException(status_code=413, detail="Zdjęcie jest za duże.")
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > limit:
+            raise HTTPException(status_code=413, detail="Zdjęcie jest za duże.")
+        content.extend(chunk)
+    return bytes(content)
+
+
+class _ImagePart:
+    """Keep the image field in memory. Never spool a receipt to disk."""
+
+    def __init__(self) -> None:
+        self._header_name = bytearray()
+        self._header_value = bytearray()
+        self._disposition = b""
+        self._capture = False
+        self.found = False
+        self.too_big = False
+        self.data = bytearray()
+
+    def on_part_begin(self) -> None:
+        self._capture = False
+        self._disposition = b""
+        self._header_name.clear()
+        self._header_value.clear()
+
+    def on_header_field(self, data: bytes, start: int, end: int) -> None:
+        self._header_name.extend(data[start:end])
+
+    def on_header_value(self, data: bytes, start: int, end: int) -> None:
+        self._header_value.extend(data[start:end])
+
+    def on_header_end(self) -> None:
+        if bytes(self._header_name).lower() == b"content-disposition":
+            self._disposition = bytes(self._header_value)
+        self._header_name.clear()
+        self._header_value.clear()
+
+    def on_headers_finished(self) -> None:
+        _mime, options = parse_options_header(self._disposition)
+        if options.get(b"name") == b"image":
+            self._capture = True
+            self.found = True
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        if not self._capture or self.too_big:
+            return
+        piece = data[start:end]
+        if len(self.data) + len(piece) > MAX_IMAGE_BYTES:
+            self.too_big = True
+            self.data.clear()
+            return
+        self.data.extend(piece)
+
+    def on_part_end(self) -> None:
+        self._capture = False
+
+    def callbacks(self) -> dict[str, object]:
+        return {
+            "on_part_begin": self.on_part_begin,
+            "on_part_data": self.on_part_data,
+            "on_part_end": self.on_part_end,
+            "on_header_field": self.on_header_field,
+            "on_header_value": self.on_header_value,
+            "on_header_end": self.on_header_end,
+            "on_headers_finished": self.on_headers_finished,
+        }
+
+
+def image_from_multipart(body: bytes, content_type: str | None) -> bytes:
+    if not body or not content_type:
+        raise HTTPException(status_code=400, detail=FORM_REJECTED)
+    try:
+        mime, params = parse_options_header(content_type)
+        boundary = params.get(b"boundary")
+        if mime != b"multipart/form-data" or not boundary:
+            raise FormParserError("boundary")
+        part = _ImagePart()
+        parser = MultipartParser(boundary, part.callbacks(), max_size=max(len(body), 1))
+        parser.write(body)
+        parser.finalize()
+    except FormParserError:
+        raise HTTPException(status_code=400, detail=FORM_REJECTED) from None
+    if part.too_big:
+        raise HTTPException(status_code=413, detail="Zdjęcie jest za duże.")
+    if not part.found or not part.data:
+        raise HTTPException(
+            status_code=422, detail="Wybierz poprawny obraz JPG, PNG lub WebP."
+        )
+    return bytes(part.data)
+
+
+@router.post(
+    "/groups/{group_id}/receipts/analyze",
+    response_model=ReceiptDraftRead,
+)
+async def post_analyze_receipt(
+    group_id: UUID,
+    request: Request,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> ReceiptDraftRead:
+    """Return a draft. Auth runs before the body is read. Nothing is saved."""
+    try:
+        require_group_member(request.app.state.db_engine, group_id, access)
+    except NotFound as exc:
+        raise HTTPException(status_code=404, detail=exc.message) from exc
+    except Forbidden as exc:
+        raise HTTPException(status_code=403, detail=exc.message) from exc
+    # The router session authenticated the user. Release it before image work.
+    session.close()
+    try:
+        consume_receipt_attempt(request.app.state.auth_limiter, access.user_id)
+    except ReceiptAnalysisError as exc:
+        raise _ai_http_error(exc) from None
+    body = await read_capped_body(request, ANALYZE_BODY_LIMIT)
+    image = image_from_multipart(body, request.headers.get("content-type"))
+    analyzer = getattr(request.app.state, "receipt_analyzer", None)
+    if analyzer is None:
+        analyzer = AnthropicReceiptAnalyzer(request.app.state.settings)
+    try:
+        return await run_in_threadpool(draft_from_image, image, analyzer)
+    except ReceiptAnalysisError as exc:
+        raise _ai_http_error(exc) from None
+    except InvalidData as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
 
 
 @router.get("/groups/{group_id}/expenses/{expense_id}/receipt")

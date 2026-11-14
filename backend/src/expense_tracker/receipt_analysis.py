@@ -1,5 +1,7 @@
 """Provider-independent, unconfirmed receipt drafts; never persists expenses."""
 
+import re
+import unicodedata
 from datetime import date
 from typing import Annotated, Protocol
 
@@ -52,6 +54,104 @@ class ReceiptAnalysis(BaseModel):
 
 class ReceiptAnalyzer(Protocol):
     async def analyze(self, image_base64: str) -> ReceiptAnalysis: ...
+
+
+def fold_label(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value)
+    text = "".join(
+        character for character in text if not unicodedata.combining(character)
+    )
+    text = text.replace("ł", "l").replace("Ł", "L")
+    text = text.lower()
+    text = re.sub(r"\s+", " ", text).strip(" \t:.-")
+    return text
+
+
+_EXACT_HEADERS = {
+    "paragon",
+    "paragon fiskalny",
+    "paragon niefiskalny",
+    "fiskalny",
+    "niefiskalny",
+    "oryginal",
+    "nip",
+    "bdo",
+    "regon",
+    "kasa",
+    "kasjer",
+    "data sprzedazy",
+    "godzina",
+    "suma",
+    "suma pln",
+    "suma ptu",
+    "razem",
+    "razem pln",
+    "do zaplaty",
+    "gotowka",
+    "karta",
+    "karta platnicza",
+    "reszta",
+    "platnosc",
+    "ptu",
+    "vat",
+    "podatek",
+    "podatek vat",
+    "sprzedaz opodatkowana",
+    "zapraszamy",
+    "zapraszamy ponownie",
+    "dziekujemy",
+    "dziekujemy za zakupy",
+}
+_HEADER_PREFIX = re.compile(
+    r"^(?:nip|bdo|regon|nr transakcji|numer transakcji|nr kasy|numer kasy|"
+    r"data sprzedazy|sprzedaz opodatkowana|do zaplaty|paragon fiskalny|"
+    r"paragon niefiskalny|suma|razem|ptu|vat|podatek|gotowka|reszta|platnosc)\b"
+)
+_LEADING_PARAGON = re.compile(
+    r"^(?:paragon\s+fiskalny|paragon\s+niefiskalny)\b[\s:.\-]*",
+    re.IGNORECASE,
+)
+_NIP_NUMBER = re.compile(r"^(?:\d{10}|\d{3}[-\s]?\d{3}[-\s]?\d{2}[-\s]?\d{2})$")
+
+
+def _header_line(folded: str, store: str | None) -> bool:
+    if not folded or folded in _EXACT_HEADERS or _HEADER_PREFIX.match(folded):
+        return True
+    if _NIP_NUMBER.fullmatch(folded):
+        return True
+    return store is not None and folded == fold_label(store)
+
+
+def _product_name(name: str | None, store: str | None) -> str | None:
+    if name is None:
+        return None
+    cleaned = _LEADING_PARAGON.sub("", re.sub(r"\s+", " ", name).strip()).strip()
+    if _header_line(fold_label(cleaned), store):
+        return None
+    return cleaned
+
+
+def without_receipt_headers(draft: ReceiptAnalysis) -> ReceiptAnalysis:
+    """Drop fiscal chrome from item names. Missing product data stays empty."""
+    store = (
+        None
+        if draft.store is None or _header_line(fold_label(draft.store), None)
+        else draft.store
+    )
+    if draft.items is None:
+        items = None
+    else:
+        items = []
+        for item in draft.items:
+            name = _product_name(item.name, draft.store)
+            if item.name is not None and name is None:
+                continue
+            items.append(item.model_copy(update={"name": name}))
+    cleaned = draft.model_copy(
+        update={"store": store, "items": items, "warnings": list(draft.warnings)}
+    )
+    cleaned.check_totals()
+    return cleaned
 
 
 class ReceiptAnalysisError(Exception):

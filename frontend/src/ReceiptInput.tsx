@@ -1,9 +1,23 @@
 import { useEffect, useRef, useState } from "react";
+import { analyzeReceipt, ApiError, receiptAiCapabilities } from "./api";
 import { formatMoney } from "./money";
+import {
+  draftForForm,
+  receiptFileError,
+  shrinkReceiptFile,
+  shouldShrinkReceipt,
+} from "./receiptAi";
 import { receiptItems, receiptSuggestions } from "./receiptText";
 
 type Suggestions = ReturnType<typeof receiptSuggestions> & {
-  items: ReturnType<typeof receiptItems>;
+  items: {
+    name: string;
+    amount_minor: number | null;
+    category: string;
+  }[];
+  title?: string;
+  category?: string;
+  replace?: boolean;
 };
 
 export function ReceiptViewer({
@@ -40,15 +54,23 @@ export function ReceiptViewer({
   );
 }
 
+function aiFailure(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return "Nie udało się odczytać paragonu przez AI.";
+}
+
 export function ReceiptInput({
   file,
   disabled,
+  groupId,
   onFile,
   onApply,
   suggestItems,
 }: {
   file: File | null;
   disabled: boolean;
+  groupId?: string;
   onFile: (file: File | null) => void;
   onApply: (suggestions: Suggestions) => void;
   suggestItems: boolean;
@@ -57,7 +79,12 @@ export function ReceiptInput({
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
+  const [readingAi, setReadingAi] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
+  const [aiWarnings, setAiWarnings] = useState<string[]>([]);
   const task = useRef<AbortController | null>(null);
+  const aiTask = useRef<AbortController | null>(null);
+  const busy = reading || readingAi;
   useEffect(() => {
     if (!file) return;
     const url = URL.createObjectURL(file);
@@ -65,6 +92,22 @@ export function ReceiptInput({
     return () => URL.revokeObjectURL(url);
   }, [file]);
   useEffect(() => () => task.current?.abort(), []);
+  useEffect(() => () => aiTask.current?.abort(), []);
+  useEffect(() => {
+    if (!groupId) {
+      setAiEnabled(false);
+      return;
+    }
+    const controller = new AbortController();
+    void receiptAiCapabilities(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setAiEnabled(result.receipt_ai_enabled);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAiEnabled(false);
+      });
+    return () => controller.abort();
+  }, [groupId]);
 
   async function readImage() {
     if (!file || task.current) return;
@@ -99,6 +142,37 @@ export function ReceiptInput({
     }
   }
 
+  async function readWithAi() {
+    if (!file || !groupId || busy || aiEnabled !== true || aiTask.current)
+      return;
+    const controller = new AbortController();
+    aiTask.current = controller;
+    setReadingAi(true);
+    setError("");
+    setAiWarnings([]);
+    try {
+      const result = await analyzeReceipt(groupId, file, controller.signal);
+      if (controller.signal.aborted) return;
+      const applied = draftForForm(result);
+      setAiWarnings(applied.warnings);
+      onApply({
+        totalMinor: applied.totalMinor,
+        date: applied.date,
+        items: suggestItems ? applied.items : [],
+        title: applied.title,
+        category: applied.category,
+        replace: true,
+      });
+    } catch (err) {
+      if (!controller.signal.aborted) setError(aiFailure(err));
+    } finally {
+      if (aiTask.current === controller) {
+        aiTask.current = null;
+        setReadingAi(false);
+      }
+    }
+  }
+
   const proposal = {
     ...receiptSuggestions(text),
     items: suggestItems ? receiptItems(text) : [],
@@ -111,24 +185,41 @@ export function ReceiptInput({
         <input
           type="file"
           accept="image/jpeg,image/png,image/webp"
-          disabled={reading}
+          disabled={busy}
           required
           onChange={(event) => {
-            const next = event.currentTarget.files?.[0];
+            const input = event.currentTarget;
+            const next = input.files?.[0];
             setText("");
             setError("");
+            setAiWarnings([]);
             onFile(null);
             if (!next) return;
-            if (
-              !["image/jpeg", "image/png", "image/webp"].includes(next.type) ||
-              next.size === 0 ||
-              next.size > 10 * 1024 * 1024
-            ) {
-              event.currentTarget.value = "";
-              setError("Wybierz poprawny obraz JPG, PNG lub WebP do 10 MB.");
+            const problem = receiptFileError(next);
+            if (problem) {
+              input.value = "";
+              setError(problem);
               return;
             }
-            onFile(next);
+            if (!shouldShrinkReceipt(next)) {
+              onFile(next);
+              return;
+            }
+            void (async () => {
+              setReading(true);
+              try {
+                onFile(await shrinkReceiptFile(next));
+              } catch (err) {
+                input.value = "";
+                setError(
+                  err instanceof Error
+                    ? err.message
+                    : "Zdjęcie jest za duże. Wybierz mniejszy obraz.",
+                );
+              } finally {
+                setReading(false);
+              }
+            })();
           }}
         />
       </label>
@@ -140,23 +231,50 @@ export function ReceiptInput({
         />
       )}
       {file && (
-        <button
-          type="button"
-          className="secondary"
-          disabled={reading}
-          onClick={() => void readImage()}
-        >
-          {reading ? "Odczytywanie…" : "Odczytaj paragon"}
-        </button>
+        <div className="receipt-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => void readImage()}
+          >
+            {reading ? "Odczytywanie…" : "Odczytaj paragon"}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || aiEnabled !== true}
+            onClick={() => void readWithAi()}
+          >
+            {readingAi ? "Odczytywanie przez AI…" : "Odczytaj przez AI"}
+          </button>
+        </div>
       )}
-      {reading && (
+      {file && aiEnabled === null && (
+        <p className="payer-hint">Sprawdzam dostępność AI…</p>
+      )}
+      {file && aiEnabled === false && (
+        <p className="payer-hint">
+          Odczyt przez AI jest wyłączony na tym serwerze.
+        </p>
+      )}
+      {file && aiEnabled === true && (
+        <p className="payer-hint">
+          Odczyt przez AI wyśle to zdjęcie do Anthropic. Wydatek zapisze się
+          dopiero po Twoim zatwierdzeniu.
+        </p>
+      )}
+      {busy && (
         <button
           type="button"
           className="text-button"
           onClick={() => {
             task.current?.abort();
             task.current = null;
+            aiTask.current?.abort();
+            aiTask.current = null;
             setReading(false);
+            setReadingAi(false);
           }}
         >
           Przerwij odczyt
@@ -166,6 +284,13 @@ export function ReceiptInput({
         <p role="alert" className="form-error">
           {error}
         </p>
+      )}
+      {aiWarnings.length > 0 && (
+        <ul aria-live="polite">
+          {aiWarnings.map((warning, index) => (
+            <li key={index}>{warning}</li>
+          ))}
+        </ul>
       )}
       {text && (
         <>
@@ -186,7 +311,7 @@ export function ReceiptInput({
             <button
               type="button"
               className="secondary"
-              disabled={reading}
+              disabled={busy}
               onClick={() => onApply(proposal)}
             >
               Wstaw rozpoznane dane
