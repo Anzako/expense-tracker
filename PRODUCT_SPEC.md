@@ -68,7 +68,7 @@ Przykład: autor płaci 100 zł za zakupy, w tym produkt za 30 zł wyłącznie d
 
 ## 6. Dodawanie i odczytywanie paragonu
 
-Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie. Rozpoznaną sumę, datę i pozycje można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Kwota nadal dzieli się na poziomie całego wydatku.
+Pierwsza wersja ma osobny przycisk „Dodaj z paragonu” obok ręcznego dodawania. Użytkownik wybiera zdjęcie lub zrzut i może odczytać tekst lokalnie. Rozpoznaną sumę, datę i pozycje można wstawić do formularza, poprawić lub wpisać samodzielnie. Zapis wydatku przechowuje zdjęcie w PostgreSQL, a członkowie grupy mogą je otworzyć przy wydatku. Równy podział dotyczy całej kwoty. Podział według pozycji przypisuje produkty osobom, a różnicę między tą kwotą a sumą pozycji wlicza w ich udziały.
 
 Docelowy przebieg:
 
@@ -115,7 +115,7 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 - Na jednym paragonie mogą być produkty z różnych kategorii, np. żywność, chemia domowa i alkohol.
 - Rozwiązanie działa lokalnie; początkowym podejściem jest poprawialny słownik i reguły rozpoznawania produktów. Nie oznacza to gwarancji rozpoznania każdej nazwy.
 - Lokalny słownik proponuje m.in. „Zakupy spożywcze” i „Higiena i kosmetyki”. Gdy słownik nie rozpozna produktu, użytkownik wybiera kategorię ręcznie. Słownik nie zapamiętuje poprawek.
-- Użytkownik potwierdza edytowalne pozycje. Formularz pokazuje różnicę w groszach i pozwala zapisać cały paragon w jednej kategorii. Raport grupuje kwoty według kategorii pozycji, a lista nadal pokazuje jeden wydatek. Równy podział i salda korzystają z pełnej kwoty wydatku.
+- Użytkownik potwierdza edytowalne pozycje. Formularz pokazuje różnicę w groszach i pozwala zapisać cały paragon w jednej kategorii. Raport grupuje kwoty według kategorii pozycji, a lista nadal pokazuje jeden wydatek. Gdy suma pozycji różni się od kwoty wydatku, wykres rozdziela tę kwotę między kategorie metodą największej reszty, proporcjonalnie do sum pozycji. Suma wycinków równa się kwocie wydatku. Równy podział i salda korzystają z pełnej kwoty wydatku.
 
 ## 9. Rabaty i zgodność sum
 

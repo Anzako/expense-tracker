@@ -495,6 +495,39 @@ def test_item_assignment_migration_keeps_equal_split_and_is_reversible(
         assert "items" in check
     with migration_engine.begin() as connection:
         connection.execute(
+            text("""
+                INSERT INTO receipts (expense_id, group_id, mime_type, content)
+                VALUES (:expense, :group, 'image/png', decode('01', 'hex'))
+            """),
+            {"expense": expense_id, "group": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO receipt_items (
+                    expense_id, position, name, amount_minor, category_id
+                )
+                SELECT :expense, 0, 'Chleb', 100, id
+                FROM categories WHERE name = 'Pozostałe'
+            """),
+            {"expense": expense_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO receipt_item_assignments (
+                    expense_id, position, participant_id
+                )
+                VALUES (:expense, 0, :payer)
+            """),
+            {"expense": expense_id, "payer": payer_id},
+        )
+    with pytest.raises(Exception, match="item splits"):
+        command.downgrade(config, "15ab3ed915d0")
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM receipt_item_assignments WHERE expense_id = :id"),
+            {"id": expense_id},
+        )
+        connection.execute(
             text("UPDATE expenses SET split_mode = 'items' WHERE id = :id"),
             {"id": expense_id},
         )

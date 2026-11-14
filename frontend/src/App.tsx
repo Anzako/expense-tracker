@@ -347,15 +347,21 @@ function ExpenseForm({
     );
   }
   function toggleAssignee(index: number, personId: string, checked: boolean) {
+    const row = items[index];
+    if (!row) return;
+    const current = resolvedAssignees(row, selected);
+    const next = checked
+      ? [...current, personId]
+      : current.filter((id) => id !== personId);
+    if (!next.length) {
+      setError("Każda pozycja musi mieć co najmniej jedną osobę.");
+      return;
+    }
+    setError("");
     setItems((rows) =>
-      rows.map((row, rowIndex) => {
-        if (rowIndex !== index) return row;
-        const current = resolvedAssignees(row, selected);
-        const next = checked
-          ? [...current, personId]
-          : current.filter((id) => id !== personId);
-        return next.length ? { ...row, assignees: next } : row;
-      }),
+      rows.map((item, rowIndex) =>
+        rowIndex === index ? { ...item, assignees: next } : item,
+      ),
     );
   }
   const pinnedId = payerField.payerId;
@@ -567,14 +573,23 @@ function ExpenseForm({
               setItems([]);
             }}
             suggestItems={receiptCategories}
-            onApply={({ totalMinor, date, items: suggested }) => {
-              if (suggested.length && !items.length)
+            onApply={(proposal) => {
+              const { totalMinor, date, items: suggested } = proposal;
+              const replace =
+                "replace" in proposal &&
+                (proposal as { replace?: boolean }).replace === true;
+              if (suggested.length && (replace || items.length === 0)) {
                 setItems(
                   suggested.map((item) => ({
-                    ...item,
+                    name: item.name,
+                    category: item.category,
                     amount: minorToInput(item.amount_minor, true),
+                    assignees: items.find(
+                      (row) => row.name.trim() === item.name.trim(),
+                    )?.assignees,
                   })),
                 );
+              }
               if (totalMinor !== undefined)
                 setAmountInput(minorToInput(totalMinor));
               if (date && date <= localDate) setDateInput(date);

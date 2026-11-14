@@ -73,6 +73,23 @@ export function itemSplitShares(
   });
 }
 
+/** Split a non-negative amount in proportion to weights. The shares sum to it. */
+export function largestRemainderShares(
+  total: number,
+  weights: readonly number[],
+): number[] {
+  if (!Number.isSafeInteger(total) || total < 0) {
+    throw new Error("Kwota musi być nieujemną całkowitą liczbą groszy.");
+  }
+  if (weights.some((weight) => !Number.isSafeInteger(weight) || weight < 0)) {
+    throw new Error("Kwota pozycji nie może być ujemna.");
+  }
+  return proportionalShares(
+    BigInt(total),
+    weights.map((weight) => BigInt(weight)),
+  ).map((share) => Number(share));
+}
+
 function proportionalShares(total: bigint, weights: bigint[]): bigint[] {
   if (total === 0n) return weights.map(() => 0n);
   const weightSum = weights.reduce((sum, weight) => sum + weight, 0n);

@@ -55,6 +55,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("LOCK TABLE expenses IN ACCESS EXCLUSIVE MODE")
+    op.execute("LOCK TABLE receipt_item_assignments IN ACCESS EXCLUSIVE MODE")
     op.execute("""
         DO $$ BEGIN
             IF to_regclass('public.receipt_item_assignments') IS NOT NULL AND (
