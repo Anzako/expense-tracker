@@ -258,15 +258,16 @@ wybrać inny model obsługujący obraz i wymuszone wywołanie narzędzia.
 
 Adapter używa Messages API z obrazem i wymuszonym narzędziem `receipt_draft`.
 Zanim Pydantic sprawdzi argumenty, `normalize_raw_draft` poprawia typowe odchylenia:
-przecinek i jednostki w ilości, całkowity float i napis w groszach, kwotę zapisaną
-jako złote (`12,99` liczone przez `Decimal`, wynik to całkowite grosze), walutę
-`zł`/`zl`, daty `DD.MM.YYYY` i `DD-MM-YYYY`, puste napisy oraz obce klucze.
-Ułamkowy float nie jest przeliczany. Ujemna linia rabatu nie jest osobną pozycją:
-jej wartość bezwzględna trafia do `discount_minor` poprzedniego produktu, a cena
-tego produktu się nie zmienia. Ścisły schemat zostaje bramką. Nie wykonuje narzędzi
-z odpowiedzi modelu. Niepewne dane pozostają `null`, kwoty w szkicu są całkowitymi
-groszami, ilości są tekstem dziesiętnym. Kwota pozycji jest po rabacie; rabatu
-informacyjnego nie odejmujemy drugi raz.
+przecinek i jednostki w ilości, napis w groszach, kwotę zapisaną jako złote
+(`12,0`, `12 zł` i `12,99` liczone przez `Decimal` na grosze) oraz daty
+`D.M.YYYY` i `D-M-YYYY`. Sam napis `1299` i `1299.0` zostają groszami. Całkowity
+float zostaje groszami i dostaje ostrzeżenie; ułamkowy float nie jest mnożony.
+Osobna ujemna linia rabatu obniża `amount_minor` poprzedniego produktu i dopisuje
+rabat. Gdy suma pozycji już równa się sumie paragonu, cena się nie zmienia.
+Ścisły schemat zostaje bramką. Nie wykonuje narzędzi z odpowiedzi modelu.
+Niepewne dane pozostają `null`, kwoty w szkicu są całkowitymi groszami, ilości
+są tekstem dziesiętnym. Kwota pozycji jest ceną po rabacie; pola `discount_minor`
+nie odejmuje się od niej drugi raz.
 Suma znanych kwot ponad sumą paragonu oraz każda różnica przy komplecie kwot dają
 ostrzeżenie. Jeśli brakuje danych do rozstrzygnięcia, szkic zawiera ostrzeżenie o brakach.
 Wynik wymaga sprawdzenia i potwierdzenia.

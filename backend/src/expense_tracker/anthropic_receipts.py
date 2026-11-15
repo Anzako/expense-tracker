@@ -91,9 +91,9 @@ warnings: lista krótkich polskich zdań (może być pusta). Każde ma od 1 do 2
 Pozycje to wyłącznie kupione produkty. Nie zwracaj jako pozycji i nie wstawiaj
 do nazw: „PARAGON FISKALNY”, nazwy ani adresu sklepu, NIP, BDO, REGON, numeru
 kasy, daty i godziny sprzedaży, stawek PTU/VAT, SUMY, RAZEM ani „DO ZAPŁATY”.
-Linie rabatu („Rabat”, „Opust”, „-2,00”) dopisz do poprzedniego produktu jako
-discount_minor i ustaw jego amount_minor na cenę po rabacie. Nie rób z nich
-osobnych pozycji.
+Osobna linia „Rabat”, „Opust”, „Promocja” albo „-2,00” obniża amount_minor
+poprzedniego produktu o tę kwotę i dopisuje ją do discount_minor. Samo
+discount_minor nie obniża ceny drugi raz. Nie rób z takiej linii osobnej pozycji.
 Produkt ważony: quantity to masa z kropką (0,535 kg to "0.535"), amount_minor
 to kwota linii w groszach.
 Linia „2 x 3,49”: quantity to "2", a amount_minor to łączną kwotę linii w groszach.

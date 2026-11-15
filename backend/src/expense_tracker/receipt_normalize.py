@@ -65,8 +65,8 @@ _MONEY_TEXT = re.compile(
 )
 _DATE_FORMATS = (
     re.compile(r"^(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})$"),
-    re.compile(r"^(?P<d>\d{2})\.(?P<m>\d{2})\.(?P<y>\d{4})$"),
-    re.compile(r"^(?P<d>\d{2})-(?P<m>\d{2})-(?P<y>\d{4})$"),
+    re.compile(r"^(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{4})$"),
+    re.compile(r"^(?P<d>\d{1,2})-(?P<m>\d{1,2})-(?P<y>\d{4})$"),
 )
 
 _WARN_QUANTITY = "Nie udało się odczytać ilości. Pole pozostawiono puste."
@@ -75,11 +75,21 @@ _WARN_CURRENCY = "Waluta inna niż PLN. Pole pozostawiono puste."
 _WARN_DATE = "Nie udało się odczytać daty. Pole pozostawiono puste."
 _WARN_NEGATIVE_TOTAL = "Ujemną sumę pozostawiono pustą."
 _WARN_NEGATIVE_DISCOUNT = "Ujemny rabat zapisano jako kwotę dodatnią."
-_WARN_NEGATIVE_LINE = (
-    "Pominięto ujemną pozycję rabatu. Kwotę zapisano przy poprzednim "
-    "produkcie i nie odjęto jej drugi raz."
+_WARN_DISCOUNT_APPLIED = (
+    "Obniżono poprzednią pozycję o rabat z osobnej linii. Sprawdź kwotę."
 )
-_WARN_NEGATIVE_LINE_DROPPED = "Pominięto ujemną pozycję rabatu."
+_WARN_DISCOUNT_ALREADY_NET = (
+    "Osobnej linii rabatu nie odjęto drugi raz, bo suma pozycji "
+    "już równa się sumie paragonu."
+)
+_WARN_DISCOUNT_DROPPED = "Pominięto ujemną pozycję rabatu."
+_WARN_DISCOUNT_NO_PRICE = (
+    "Pominięto ujemną pozycję rabatu, bo poprzednia cena jest pusta."
+)
+_WARN_DISCOUNT_CLAMPED = (
+    "Rabat był większy niż cena pozycji. Kwotę ustawiono na zero. Sprawdź kwotę."
+)
+_WARN_FLOAT_GROSZE = "Liczbę zmiennoprzecinkową przyjęto jako grosze. Sprawdź kwotę."
 _WARN_TRUNCATED = "Skrócono zbyt długą nazwę."
 _WARN_CATEGORY = "Nie udało się odczytać kategorii."
 _WARN_CATEGORY_TRUNCATED = "Skrócono zbyt długą kategorię."
@@ -102,6 +112,7 @@ def normalize_raw_draft(raw: object) -> tuple[object, dict[str, int]]:
         return raw, {}
     fixes: dict[str, int] = {}
     notes: list[str] = []
+    total_minor = _optional_total(raw, fixes, notes)
     payload = {
         "store": _optional_text(
             raw,
@@ -113,8 +124,8 @@ def normalize_raw_draft(raw: object) -> tuple[object, dict[str, int]]:
         ),
         "purchase_date": _optional_date(raw, fixes, notes),
         "currency": _optional_currency(raw, fixes, notes),
-        "total_minor": _optional_total(raw, fixes, notes),
-        "items": _optional_items(raw, fixes, notes),
+        "total_minor": total_minor,
+        "items": _optional_items(raw, fixes, notes, total_minor),
         "warnings": _optional_warnings(raw, fixes, notes),
     }
     extra = sum(1 for key in raw if key not in _TOP_FIELDS)
@@ -192,6 +203,7 @@ def _optional_total(
         _bump(fixes, "total_minor")
         return None
     minor, status = _money(raw["total_minor"])
+    _warn_if_float(raw["total_minor"], status, notes)
     if status not in {_OK, _ABSENT}:
         _bump(fixes, "total_minor")
     if status == _NEGATIVE:
@@ -204,7 +216,10 @@ def _optional_total(
 
 
 def _optional_items(
-    raw: dict[str, object], fixes: dict[str, int], notes: list[str]
+    raw: dict[str, object],
+    fixes: dict[str, int],
+    notes: list[str],
+    total_minor: int | None,
 ) -> list[dict[str, object]] | None:
     if "items" not in raw:
         _bump(fixes, "items")
@@ -217,8 +232,6 @@ def _optional_items(
         _note(notes, _WARN_ITEMS_UNREADABLE)
         return None
     kept: list[dict[str, object]] = []
-    attached = False
-    unattached = False
     for entry in value:
         if not isinstance(entry, dict):
             _bump(fixes, "items")
@@ -227,24 +240,15 @@ def _optional_items(
         extra = sum(1 for key in entry if key not in _ITEM_FIELDS)
         if extra:
             _bump(fixes, "extra", extra)
-        negative = _negative_line_amount(entry, fixes)
+        negative = _negative_line_amount(entry, fixes, notes)
         if negative is not None:
             _bump(fixes, "items")
-            if kept and kept[-1]["discount_minor"] is None:
-                kept[-1]["discount_minor"] = negative
-                _bump(fixes, "discount_minor")
-                attached = True
-            else:
-                unattached = True
+            _apply_discount_line(kept, negative, total_minor, fixes, notes)
             continue
         for field in _ITEM_FIELDS:
             if field not in entry:
                 _bump(fixes, field)
         kept.append(_item(entry, fixes, notes))
-    if attached:
-        _note(notes, _WARN_NEGATIVE_LINE)
-    if unattached:
-        _note(notes, _WARN_NEGATIVE_LINE_DROPPED)
     if len(kept) > MAX_ITEMS:
         del kept[MAX_ITEMS:]
         _bump(fixes, "items")
@@ -253,15 +257,60 @@ def _optional_items(
 
 
 def _negative_line_amount(
-    entry: dict[str, object], fixes: dict[str, int]
+    entry: dict[str, object], fixes: dict[str, int], notes: list[str]
 ) -> int | None:
     if "amount_minor" not in entry:
         return None
-    minor, status = _money(entry["amount_minor"])
+    raw_amount = entry["amount_minor"]
+    minor, status = _money(raw_amount)
+    _warn_if_float(raw_amount, status, notes)
     if status != _NEGATIVE or minor is None:
         return None
     _bump(fixes, "amount_minor")
     return minor
+
+
+def _apply_discount_line(
+    kept: list[dict[str, object]],
+    rabat: int,
+    total_minor: int | None,
+    fixes: dict[str, int],
+    notes: list[str],
+) -> None:
+    """Fold one negative line into the previous product's final price."""
+    if not kept:
+        _note(notes, _WARN_DISCOUNT_DROPPED)
+        return
+    previous = kept[-1]
+    amount = previous["amount_minor"]
+    if type(amount) is not int:
+        _note(notes, _WARN_DISCOUNT_NO_PRICE)
+        return
+    priced = _priced_sum(kept)
+    if total_minor is not None and priced is not None and priced == total_minor:
+        _note(notes, _WARN_DISCOUNT_ALREADY_NET)
+        return
+    reduced = amount - rabat
+    if reduced < 0:
+        reduced = 0
+        _note(notes, _WARN_DISCOUNT_CLAMPED)
+    previous["amount_minor"] = reduced
+    _bump(fixes, "amount_minor")
+    current = previous["discount_minor"]
+    combined = rabat if type(current) is not int else current + rabat
+    previous["discount_minor"] = min(combined, _MAX_MINOR)
+    _bump(fixes, "discount_minor")
+    _note(notes, _WARN_DISCOUNT_APPLIED)
+
+
+def _priced_sum(kept: list[dict[str, object]]) -> int | None:
+    total = 0
+    for entry in kept:
+        amount = entry["amount_minor"]
+        if type(amount) is not int:
+            return None
+        total += amount
+    return total
 
 
 def _item(
@@ -331,6 +380,7 @@ def _item_discount(
     if "discount_minor" not in entry:
         return None
     minor, status = _money(entry["discount_minor"])
+    _warn_if_float(entry["discount_minor"], status, notes)
     if status not in {_OK, _ABSENT}:
         _bump(fixes, "discount_minor")
     if status == _INVALID:
@@ -350,6 +400,7 @@ def _non_negative_money(
     if key not in entry:
         return None
     minor, status = _money(entry[key])
+    _warn_if_float(entry[key], status, notes)
     if status not in {_OK, _ABSENT}:
         _bump(fixes, key)
     if status == _INVALID or status == _NEGATIVE:
@@ -563,19 +614,28 @@ def _money_str(value: str) -> tuple[int | None, str]:
     match = _MONEY_TEXT.fullmatch(text)
     if match is None:
         return None, _INVALID
-    whole = match.group("whole").replace(" ", "").replace("\u00a0", "")
+    whole_raw = match.group("whole")
+    grouped = any(character.isspace() for character in whole_raw)
+    whole = "".join(character for character in whole_raw if not character.isspace())
     frac = match.group("frac") or ""
     digits = frac[1:] if frac else ""
+    separator = frac[:1]
+    has_currency = bool(match.group("prefix") or match.group("suffix"))
+    if grouped and not digits and not has_currency:
+        return None, _INVALID
+    if len(digits) > 2:
+        return None, _INVALID
     try:
         parsed = Decimal(f"{whole}.{digits}" if digits else whole)
     except InvalidOperation:
         return None, _INVALID
-    if digits in {"", "0"}:
-        minor = int(parsed)
-    elif len(digits) <= 2:
+    # A comma, a currency word, or a real fractional part is zloty. "1299.0"
+    # is the text form of an integral float and stays grosze.
+    as_zloty = has_currency or separator == "," or digits not in {"", "0"}
+    if as_zloty:
         minor = int((parsed * 100).to_integral_value(rounding=ROUND_HALF_UP))
     else:
-        return None, _INVALID
+        minor = int(parsed)
     coerced = text != str(minor)
     negative = match.group("sign") == "-"
     if negative:
@@ -591,6 +651,11 @@ def _bound(minor: int, *, coerced: bool) -> tuple[int | None, str]:
     if minor < 0 or minor > _MAX_MINOR:
         return None, _INVALID
     return minor, _COERCED if coerced else _OK
+
+
+def _warn_if_float(value: object, status: str, notes: list[str]) -> None:
+    if isinstance(value, float) and status != _INVALID:
+        _note(notes, _WARN_FLOAT_GROSZE)
 
 
 def _note(notes: list[str], text: str) -> None:

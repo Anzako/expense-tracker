@@ -7,10 +7,10 @@ Aktualizacja dokumentacji: 2026-11-15. Gałąź `cursor/receipt-ai-normalize-a5f
 „Odczytaj przez AI” nie odrzuca już całego szkicu, gdy model odda jedno pole w złym formacie. Przed ścisłą walidacją `ReceiptAnalysis` funkcja `normalize_raw_draft` poprawia surowy argument narzędzia `receipt_draft`. Wynik nadal jest tylko szkicem: endpoint nic nie zapisuje, a wydatek powstaje dopiero po zatwierdzeniu formularza.
 
 - Ilość: przecinek zamienia się na kropkę, a jednostki i odstępy odpadają (`0,535 kg`, `2 szt`, `1x`). Ilość, której nie da się tak odczytać, staje się `null` i dostaje ostrzeżenie.
-- Kwoty `amount_minor`, `total_minor` i `discount_minor`: całkowity float `1299.0` oraz napis w groszach zostają liczbą całkowitą. Napis z jedną końcową zerem (`1299.0`) też jest groszami. Napis z jednym lub dwoma miejscami po przecinku albo kropce (`12,99`, `10,00`) jest złotymi i przez `Decimal` zamienia się na grosze (`1299`, `1000`). Ułamkowy float nie jest mnożony. W szkicu nie ma floatów.
-- Ujemna pozycja wypada z listy. Jej wartość bezwzględna trafia do `discount_minor` poprzedniego produktu, a `amount_minor` tego produktu się nie zmienia. Ujemny `discount_minor` staje się dodatni. Ujemna suma zostaje pusta.
+- Kwoty `amount_minor`, `total_minor` i `discount_minor` wychodzą jako całkowite grosze albo `null`. Sam napis cyfr (`1299`, `12`) i napis `1299.0` są groszami. Przecinek, znacznik `zł`/`zl`/`PLN` oraz kropka z prawdziwą częścią ułamkową (`12,0`, `12 zł`, `12.00`, `12,99`) są złotymi i przez `Decimal` zamieniają się na grosze (`1200`, `1200`, `1200`, `1299`). Spacja tysięcy bez części ułamkowej (`1 299`) zostaje pusta. Każdy float dostaje ostrzeżenie: całkowity float zostaje groszami (`12.0` to 12), ułamkowy float nie jest mnożony i zostaje pusty.
+- Osobna ujemna linia po produkcie obniża jego `amount_minor` o wartość bezwzględną i dopisuje ją do `discount_minor`, także gdy linii jest kilka. Cena nie schodzi poniżej zera. Gdy suma pozycji już równa się `total_minor`, linia jest pomijana i powstaje ostrzeżenie, bez drugiego odejmowania. Linia bez poprzedniej ceny albo bez poprzedniego produktu jest pomijana. Ujemne pole `discount_minor` na tej samej pozycji staje się dodatnie i nie obniża ceny drugi raz. Ujemna suma zostaje pusta.
 - Waluta `zł`, `zl` i `PLN` z odstępami staje się `PLN`. Inna waluta to `null` i ostrzeżenie.
-- Brakujący klucz to `null`, brak `warnings` to `[]`. Pusty napis to `null`. Nazwa dłuższa niż 200 znaków jest skracana. Data przyjmuje `YYYY-MM-DD`, `DD.MM.YYYY` i `DD-MM-YYYY`; inna data to `null` i ostrzeżenie. Ponad 200 pozycji albo 50 ostrzeżeń jest obcinane z ostrzeżeniem. Nieznane klucze odpadają.
+- Brakujący klucz to `null`, brak `warnings` to `[]`. Pusty napis to `null`. Nazwa dłuższa niż 200 znaków jest skracana. Data przyjmuje `YYYY-MM-DD`, `D.M.YYYY` i `D-M-YYYY`, także bez zera na początku (`7.11.2026`); inna data to `null` i ostrzeżenie. Ponad 200 pozycji albo 50 ostrzeżeń jest obcinane z ostrzeżeniem. Nieznane klucze odpadają.
 - Ścisły model zostaje bramką, a grosze zostają `StrictInt`. Gdy szkic po normalizacji nadal jest niezgodny, użytkownik widzi „AI zwróciło niepoprawny szkic paragonu.”
 - Log ma `receipt_ai_normalized` z nazwami pól i licznikami oraz, przy błędzie walidacji, `receipt_ai_invalid` z lokalizacją i typem (na przykład `items.3.quantity string_pattern_mismatch`). Nie zapisuje kwot, nazw, obrazu ani klucza.
 - Prompt i opisy pól w schemacie narzędzia wymieniają każde pole, grosze, ilość bez jednostek, rabat przy poprzednim produkcie, wagę i linię `2 x 3,49`.
@@ -18,7 +18,7 @@ Aktualizacja dokumentacji: 2026-11-15. Gałąź `cursor/receipt-ai-normalize-a5f
 Weryfikacja na jednorazowym PostgreSQL 16.15 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`):
 
 - `uv run ruff check .` i `uv run ruff format --check .`: przeszły (58 plików).
-- `uv run pytest -q`: **265 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
+- `uv run pytest -q`: **291 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
 - Frontendu nie zmieniano, więc testów frontendu nie uruchamiano.
 
 Nie sprawdzano jakości na prawdziwych paragonach. Normalizacja nie dopisuje nieczytelnych pól. `AGENTS.md` i `DATABASE_DESIGN.md` nie wymagały zmiany: zasady groszy i brak migracji zostają.
@@ -152,6 +152,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-15: osobna linia rabatu obniża cenę poprzedniej pozycji, a napisy `12,0` i `12 zł` są złotymi. Pytest z PostgreSQL 16.15: 291 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: normalizacja szkicu AI przed ścisłą walidacją. Pytest z PostgreSQL 16.15: 265 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Frontendu nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Migracji nie dodano.
 - 2026-11-14: połączono testy kontroli PR #13 oraz `main` z odczytem przez AI. Pytest z PostgreSQL 16.15: 227 passed, 1 skipped. Frontend: 39 testów, lint, format i build. Jedna głowa Alembic: `9f2c6b18e4a7`. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-14: poprawki po recenzji odczytu AI. Ciało żądania nie jest czytane przed sesją ani po zbyt dużym `Content-Length`. Pytest z PostgreSQL 16: 211 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend: 27 testów, lint, format i build. Płatnego wywołania nie było.

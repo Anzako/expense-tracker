@@ -126,6 +126,8 @@ def test_integral_float_and_grosze_string_stay_integer_grosze():
     assert type(normalized["total_minor"]) is int
     assert normalized["items"][0]["amount_minor"] == 1299
     assert type(normalized["items"][0]["amount_minor"]) is int
+    assert any("zmiennoprzecinkową" in warning for warning in normalized["warnings"])
+    assert "1299" not in " ".join(normalized["warnings"])
 
 
 def test_pln_decimal_string_uses_decimal_not_float():
@@ -146,10 +148,82 @@ def test_fractional_float_money_is_not_scaled(amount: float):
     normalized, _ = normalize_raw_draft(draft(total_minor=amount))
     assert normalized["total_minor"] is None
     assert any("kwoty" in warning for warning in normalized["warnings"])
+    assert "12" not in " ".join(normalized["warnings"])
 
 
-def test_negative_discount_line_is_info_and_does_not_change_price():
-    normalized, _ = normalize_raw_draft(
+def test_integral_float_warns_that_grosze_were_assumed():
+    normalized, _ = normalize_raw_draft(draft(total_minor=12.0, items=[]))
+    assert normalized["total_minor"] == 12
+    assert type(normalized["total_minor"]) is int
+    assert any("zmiennoprzecinkową" in warning for warning in normalized["warnings"])
+    assert "12" not in " ".join(normalized["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("12,0", 1200),
+        ("12.5", 1250),
+        ("12,00", 1200),
+        ("12,99", 1299),
+        ("12.99", 1299),
+        ("12.00", 1200),
+        ("12.0", 12),
+        ("1299.0", 1299),
+        ("12 zł", 1200),
+        ("12zl", 1200),
+        ("12 PLN", 1200),
+        ("12,0 zł", 1200),
+        ("zł 12", 1200),
+        ("1299", 1299),
+        ("12", 12),
+        ("0,29", 29),
+        ("1 299,00", 129900),
+    ],
+)
+def test_money_strings_distinguish_zloty_and_grosze(raw: str, expected: int):
+    normalized, _ = normalize_raw_draft(draft(total_minor=raw, items=[]))
+    assert normalized["total_minor"] == expected
+    assert type(normalized["total_minor"]) is int
+    assert raw not in " ".join(normalized["warnings"])
+    ReceiptAnalysis.model_validate(normalized)
+
+
+def test_grouped_digits_without_a_separator_stay_empty():
+    normalized, _ = normalize_raw_draft(draft(total_minor="1 299", items=[]))
+    assert normalized["total_minor"] is None
+    assert any("kwoty" in warning for warning in normalized["warnings"])
+    assert "1299" not in " ".join(normalized["warnings"])
+
+
+def _checked(payload: dict[str, object]) -> ReceiptAnalysis:
+    normalized, _ = normalize_raw_draft(payload)
+    result = ReceiptAnalysis.model_validate(normalized)
+    result.check_totals()
+    return result
+
+
+def test_discount_line_lowers_price_when_total_is_net():
+    result = _checked(
+        draft(
+            total_minor=800,
+            items=[
+                item(name="Mleko", amount_minor=1000),
+                item(name="Rabat", quantity=None, amount_minor="-2,00"),
+            ],
+        )
+    )
+    assert len(result.items or []) == 1
+    assert result.items[0].name == "Mleko"
+    assert result.items[0].amount_minor == 800
+    assert result.items[0].discount_minor == 200
+    assert any("Obniżono poprzednią pozycję" in warning for warning in result.warnings)
+    assert not any("Suma pozycji" in warning for warning in result.warnings)
+    assert "-2,00" not in " ".join(result.warnings)
+
+
+def test_discount_line_is_not_subtracted_when_total_already_matches():
+    result = _checked(
         draft(
             total_minor=1000,
             items=[
@@ -158,13 +232,77 @@ def test_negative_discount_line_is_info_and_does_not_change_price():
             ],
         )
     )
+    assert result.items[0].amount_minor == 1000
+    assert result.items[0].discount_minor is None
+    assert any("nie odjęto drugi raz" in warning for warning in result.warnings)
+    assert not any("Obniżono" in warning for warning in result.warnings)
+    assert not any("Suma pozycji" in warning for warning in result.warnings)
+
+
+def test_two_discount_lines_accumulate_on_the_previous_product():
+    result = _checked(
+        draft(
+            total_minor=800,
+            items=[
+                item(name="Mleko", amount_minor=1000),
+                item(name="Rabat", amount_minor=-100),
+                item(name="Promocja", amount_minor=-100),
+            ],
+        )
+    )
+    assert len(result.items or []) == 1
+    assert result.items[0].amount_minor == 800
+    assert result.items[0].discount_minor == 200
+    assert any("Obniżono poprzednią pozycję" in warning for warning in result.warnings)
+
+
+def test_leading_negative_line_is_dropped():
+    result = _checked(
+        draft(
+            total_minor=1000,
+            items=[
+                item(name="Rabat", amount_minor=-200),
+                item(name="Mleko", amount_minor=1000),
+            ],
+        )
+    )
+    assert [entry.name for entry in result.items or []] == ["Mleko"]
+    assert result.items[0].amount_minor == 1000
+    assert result.items[0].discount_minor is None
+    assert any(
+        "Pominięto ujemną pozycję rabatu." in warning for warning in result.warnings
+    )
+
+
+def test_discount_larger_than_the_price_is_clamped_at_zero():
+    result = _checked(
+        draft(
+            total_minor=None,
+            items=[
+                item(name="Mleko", amount_minor=100),
+                item(name="Opust", amount_minor=-500),
+            ],
+        )
+    )
+    assert result.items[0].amount_minor == 0
+    assert result.items[0].discount_minor == 500
+    assert any("zero" in warning for warning in result.warnings)
+
+
+def test_discount_line_does_not_invent_a_missing_price():
+    normalized, _ = normalize_raw_draft(
+        draft(
+            total_minor=None,
+            items=[
+                item(name="Mleko", amount_minor=None),
+                item(name="Rabat", amount_minor=-200),
+            ],
+        )
+    )
     assert len(normalized["items"]) == 1
-    assert normalized["items"][0]["name"] == "Mleko"
-    assert normalized["items"][0]["amount_minor"] == 1000
-    assert normalized["items"][0]["discount_minor"] == 200
-    assert any("nie odjęto" in warning for warning in normalized["warnings"])
-    assert "-2,00" not in " ".join(normalized["warnings"])
-    ReceiptAnalysis.model_validate(normalized)
+    assert normalized["items"][0]["amount_minor"] is None
+    assert normalized["items"][0]["discount_minor"] is None
+    assert any("cena jest pusta" in warning for warning in normalized["warnings"])
 
 
 def test_negative_discount_field_becomes_positive_without_subtracting():
@@ -242,7 +380,9 @@ def test_bad_dates_become_null(raw: str):
     [
         ("2026-11-07", "2026-11-07"),
         ("07.11.2026", "2026-11-07"),
+        ("7.11.2026", "2026-11-07"),
         ("07-11-2026", "2026-11-07"),
+        ("7-11-2026", "2026-11-07"),
     ],
 )
 def test_accepted_date_formats(raw: str, expected: str):
@@ -347,7 +487,9 @@ def test_prompt_describes_every_tool_field():
         "warnings:",
         "Rabat",
         "Opust",
+        "Promocja",
         "-2,00",
+        "obniża amount_minor",
         "2 x 3,49",
         "PARAGON FISKALNY",
     ):
@@ -389,7 +531,9 @@ def test_adapter_normalizes_a_messy_draft(caplog: pytest.LogCaptureFixture):
     assert result.items[0].quantity == "0.535"
     assert result.items[0].amount_minor == 1299
     assert type(result.items[0].amount_minor) is int
-    assert result.warnings == []
+    assert result.warnings == [
+        "Liczbę zmiennoprzecinkową przyjęto jako grosze. Sprawdź kwotę."
+    ]
     logged = receipt_log_text(caplog)
     assert "receipt_ai_normalized" in logged
     assert "quantity=1" in logged
@@ -407,6 +551,8 @@ def test_still_invalid_tool_input_keeps_polish_error(caplog: pytest.LogCaptureFi
     with pytest.raises(ReceiptAnalysisError, match="niepoprawny") as caught:
         run_adapter([SECRET_NAME, RAW_MONEY])
     assert caught.value.code == "provider_invalid_response"
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
     assert SECRET_NAME not in str(caught.value)
     assert RAW_MONEY not in str(caught.value)
     logged = receipt_log_text(caplog)
