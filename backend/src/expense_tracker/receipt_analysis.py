@@ -9,28 +9,87 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 Minor = Annotated[StrictInt, Field(ge=0, le=999_999_999)]
 Text = Annotated[str, Field(min_length=1, max_length=200)]
+MAX_ITEMS = 200
 MAX_WARNINGS = 50
+QUANTITY_PATTERN = r"^\d{1,6}(\.\d{1,6})?$"
+CATEGORIES = (
+    "Zakupy spożywcze",
+    "Dom i rachunki",
+    "Higiena i kosmetyki",
+    "Transport",
+    "Przyjemności",
+    "Pozostałe",
+)
 
 
 class ReceiptAnalysisItem(BaseModel):
+    """One purchased product. Discount lines are not separate items."""
+
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    name: Text | None
-    quantity: Annotated[str, Field(pattern=r"^\d{1,6}(\.\d{1,6})?$")] | None
-    amount_minor: Minor | None
-    discount_minor: Minor | None
-    suggested_category: Text | None
+    name: Text | None = Field(
+        description=(
+            "Nazwa kupionego produktu, do 200 znaków. null, gdy nieczytelna. "
+            "Bez nagłówka paragonu, NIP, adresu i sumy."
+        )
+    )
+    quantity: Annotated[str, Field(pattern=QUANTITY_PATTERN)] | None = Field(
+        description=(
+            "Ilość cyframi z kropką, bez jednostek, np. '1' albo '0.535'. "
+            "null, gdy nieczytelna."
+        )
+    )
+    amount_minor: Minor | None = Field(
+        description=(
+            "Końcowa cena pozycji po rabacie, całkowite grosze >= 0. "
+            "12,99 zł to 1299. null, gdy nieczytelna. Nie odejmuj rabatu drugi raz."
+        )
+    )
+    discount_minor: Minor | None = Field(
+        description=(
+            "Rabat pozycji w całkowitych groszach >= 0 albo null. "
+            "Zawsze liczba dodatnia, nawet gdy paragon pokazuje minus."
+        )
+    )
+    suggested_category: Text | None = Field(
+        description=("Jedna z: " + ", ".join(CATEGORIES) + ". null, gdy niepewna.")
+    )
 
 
 class ReceiptAnalysis(BaseModel):
+    """Unconfirmed receipt draft. Money is integer grosze."""
+
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    store: Text | None
-    purchase_date: date | None
-    currency: Annotated[str, Field(pattern="^PLN$")] | None
-    total_minor: Minor | None
-    items: Annotated[list[ReceiptAnalysisItem], Field(max_length=200)] | None
-    warnings: Annotated[list[Text], Field(max_length=MAX_WARNINGS)]
+    store: Text | None = Field(
+        description=("Nazwa sprzedawcy, do 200 znaków, albo null. Nie słowo PARAGON.")
+    )
+    purchase_date: date | None = Field(
+        description="Data zakupu jako YYYY-MM-DD albo null."
+    )
+    currency: Annotated[str, Field(pattern="^PLN$")] | None = Field(
+        description="Dokładnie PLN albo null, gdy waluta nie jest PLN."
+    )
+    total_minor: Minor | None = Field(
+        description=(
+            "Suma paragonu w całkowitych groszach >= 0. 12,99 zł to 1299. "
+            "null, gdy nieczytelna."
+        )
+    )
+    items: Annotated[list[ReceiptAnalysisItem], Field(max_length=MAX_ITEMS)] | None = (
+        Field(
+            description=(
+                "Kupione produkty, najwyżej 200. Każdy obiekt ma wszystkie klucze. "
+                "Bez nagłówków, sum i osobnych linii rabatu. null, gdy listy nie odczytano."
+            )
+        )
+    )
+    warnings: Annotated[list[Text], Field(max_length=MAX_WARNINGS)] = Field(
+        description=(
+            "Krótkie polskie ostrzeżenia, od 0 do 50. Każde ma od 1 do 200 znaków. "
+            "Pusta lista, gdy nie ma uwag."
+        )
+    )
 
     def check_totals(self) -> None:
         """Keep inconsistent drafts editable, with an explicit warning."""

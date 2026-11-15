@@ -256,10 +256,17 @@ Domyślnie adapter używa `claude-haiku-5-5`. Zmienna `ANTHROPIC_MODEL` pozwala
 wybrać inny model obsługujący obraz i wymuszone wywołanie narzędzia.
 [Dokumentacja Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview).
 
-Adapter używa Messages API z obrazem i wymuszonym narzędziem `receipt_draft`, następnie
-waliduje jego argumenty przez Pydantic. Nie wykonuje narzędzi z odpowiedzi modelu.
-Niepewne dane pozostają `null`, kwoty muszą być całkowitymi groszami, ilości są tekstem
-dziesiętnym. Kwota pozycji jest po rabacie; rabatu informacyjnego nie odejmujemy drugi raz.
+Adapter używa Messages API z obrazem i wymuszonym narzędziem `receipt_draft`.
+Zanim Pydantic sprawdzi argumenty, `normalize_raw_draft` poprawia typowe odchylenia:
+przecinek i jednostki w ilości, całkowity float i napis w groszach, kwotę zapisaną
+jako złote (`12,99` liczone przez `Decimal`, wynik to całkowite grosze), walutę
+`zł`/`zl`, daty `DD.MM.YYYY` i `DD-MM-YYYY`, puste napisy oraz obce klucze.
+Ułamkowy float nie jest przeliczany. Ujemna linia rabatu nie jest osobną pozycją:
+jej wartość bezwzględna trafia do `discount_minor` poprzedniego produktu, a cena
+tego produktu się nie zmienia. Ścisły schemat zostaje bramką. Nie wykonuje narzędzi
+z odpowiedzi modelu. Niepewne dane pozostają `null`, kwoty w szkicu są całkowitymi
+groszami, ilości są tekstem dziesiętnym. Kwota pozycji jest po rabacie; rabatu
+informacyjnego nie odejmujemy drugi raz.
 Suma znanych kwot ponad sumą paragonu oraz każda różnica przy komplecie kwot dają
 ostrzeżenie. Jeśli brakuje danych do rozstrzygnięcia, szkic zawiera ostrzeżenie o brakach.
 Wynik wymaga sprawdzenia i potwierdzenia.
@@ -270,7 +277,10 @@ JPG, PNG i WebP. [Limity obrazów Claude API](https://platform.claude.com/docs/e
 `RECEIPT_AI_TIMEOUT_SECONDS` domyślnie wynosi 30 (1–120), a
 `RECEIPT_AI_MAX_TOKENS` 4096 (256–8192). SDK ma wyłączone automatyczne retry.
 Limit tokenów ogranicza generowanie; przerwana odpowiedź jest odrzucana. Adapter nie
-loguje zdjęcia, treści paragonu ani błędów dostawcy. Nie włączaj logowania debug SDK
+loguje zdjęcia, treści paragonu ani błędów dostawcy. Przy poprawce szkicu log ma
+tylko nazwy pól i liczniki (`receipt_ai_normalized`). Gdy szkic po normalizacji
+nadal odpada, komunikat to „AI zwróciło niepoprawny szkic paragonu.”, a log ma
+lokalizację i typ błędu (`receipt_ai_invalid`), bez wartości. Nie włączaj logowania debug SDK
 na prywatnych paragonach: przy poziomie DEBUG SDK wypisuje treść żądania, w tym obraz
 w Base64. Klucz API nie wchodzi do tego wpisu. Rate limiting i metryki należą do
 kolejnego etapu endpointu.

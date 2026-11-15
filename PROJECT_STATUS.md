@@ -1,6 +1,31 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-14. Gałąź `cursor/item-split-d14b` łączy podział paragonu według pozycji z odczytem przez AI z `main` (`1e3b5bc`). Nie ruszano bazy właściciela. Migracja `9f2c6b18e4a7` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia.
+Aktualizacja dokumentacji: 2026-11-15. Gałąź `cursor/receipt-ai-normalize-a5f9` z `main` (`ecaa88f`). Nie ruszano bazy właściciela i nie dodano migracji.
+
+## Odczyt AI: tolerancyjna normalizacja szkicu (2026-11-15)
+
+„Odczytaj przez AI” nie odrzuca już całego szkicu, gdy model odda jedno pole w złym formacie. Przed ścisłą walidacją `ReceiptAnalysis` funkcja `normalize_raw_draft` poprawia surowy argument narzędzia `receipt_draft`. Wynik nadal jest tylko szkicem: endpoint nic nie zapisuje, a wydatek powstaje dopiero po zatwierdzeniu formularza.
+
+- Ilość: przecinek zamienia się na kropkę, a jednostki i odstępy odpadają (`0,535 kg`, `2 szt`, `1x`). Ilość, której nie da się tak odczytać, staje się `null` i dostaje ostrzeżenie.
+- Kwoty `amount_minor`, `total_minor` i `discount_minor`: całkowity float `1299.0` oraz napis w groszach zostają liczbą całkowitą. Napis z jedną końcową zerem (`1299.0`) też jest groszami. Napis z jednym lub dwoma miejscami po przecinku albo kropce (`12,99`, `10,00`) jest złotymi i przez `Decimal` zamienia się na grosze (`1299`, `1000`). Ułamkowy float nie jest mnożony. W szkicu nie ma floatów.
+- Ujemna pozycja wypada z listy. Jej wartość bezwzględna trafia do `discount_minor` poprzedniego produktu, a `amount_minor` tego produktu się nie zmienia. Ujemny `discount_minor` staje się dodatni. Ujemna suma zostaje pusta.
+- Waluta `zł`, `zl` i `PLN` z odstępami staje się `PLN`. Inna waluta to `null` i ostrzeżenie.
+- Brakujący klucz to `null`, brak `warnings` to `[]`. Pusty napis to `null`. Nazwa dłuższa niż 200 znaków jest skracana. Data przyjmuje `YYYY-MM-DD`, `DD.MM.YYYY` i `DD-MM-YYYY`; inna data to `null` i ostrzeżenie. Ponad 200 pozycji albo 50 ostrzeżeń jest obcinane z ostrzeżeniem. Nieznane klucze odpadają.
+- Ścisły model zostaje bramką, a grosze zostają `StrictInt`. Gdy szkic po normalizacji nadal jest niezgodny, użytkownik widzi „AI zwróciło niepoprawny szkic paragonu.”
+- Log ma `receipt_ai_normalized` z nazwami pól i licznikami oraz, przy błędzie walidacji, `receipt_ai_invalid` z lokalizacją i typem (na przykład `items.3.quantity string_pattern_mismatch`). Nie zapisuje kwot, nazw, obrazu ani klucza.
+- Prompt i opisy pól w schemacie narzędzia wymieniają każde pole, grosze, ilość bez jednostek, rabat przy poprzednim produkcie, wagę i linię `2 x 3,49`.
+
+Weryfikacja na jednorazowym PostgreSQL 16.15 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`):
+
+- `uv run ruff check .` i `uv run ruff format --check .`: przeszły (58 plików).
+- `uv run pytest -q`: **265 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było.
+- Frontendu nie zmieniano, więc testów frontendu nie uruchamiano.
+
+Nie sprawdzano jakości na prawdziwych paragonach. Normalizacja nie dopisuje nieczytelnych pól. `AGENTS.md` i `DATABASE_DESIGN.md` nie wymagały zmiany: zasady groszy i brak migracji zostają.
+
+## Stan z 2026-11-14
+
+Gałąź `cursor/item-split-d14b` łączy podział paragonu według pozycji z odczytem przez AI z `main` (`1e3b5bc`). Nie ruszano bazy właściciela. Migracja `9f2c6b18e4a7` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia.
 
 Weryfikacja po połączeniu z `main` (`1e3b5bc`) i testami `qa/pr13-tests`, na jednorazowym PostgreSQL 16.15 (to nie jest baza właściciela). Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README. Alembic ma jedną głowę: `9f2c6b18e4a7`.
 
@@ -127,6 +152,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-15: normalizacja szkicu AI przed ścisłą walidacją. Pytest z PostgreSQL 16.15: 265 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Frontendu nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Migracji nie dodano.
 - 2026-11-14: połączono testy kontroli PR #13 oraz `main` z odczytem przez AI. Pytest z PostgreSQL 16.15: 227 passed, 1 skipped. Frontend: 39 testów, lint, format i build. Jedna głowa Alembic: `9f2c6b18e4a7`. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-14: poprawki po recenzji odczytu AI. Ciało żądania nie jest czytane przed sesją ani po zbyt dużym `Content-Length`. Pytest z PostgreSQL 16: 211 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend: 27 testów, lint, format i build. Płatnego wywołania nie było.
 - 2026-11-14: endpoint analizy paragonu i przycisk „Odczytaj przez AI”. Pytest z PostgreSQL 16: 203 passed, 1 skipped (płatny test). Ruff przeszedł (54 pliki). Frontend na Node.js 22.23.4: 27 testów, lint, format i build. Płatnego wywołania nie było. Nie zmieniano schematu ani bazy właściciela.
