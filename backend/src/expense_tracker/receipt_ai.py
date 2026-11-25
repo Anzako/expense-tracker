@@ -14,6 +14,7 @@ from expense_tracker.anthropic_receipts import MAX_ANTHROPIC_BASE64_BYTES
 from expense_tracker.config import Settings
 from expense_tracker.rate_limit import AuthRateLimiter, RateLimitExceeded
 from expense_tracker.receipt_analysis import (
+    CATEGORIES,
     ReceiptAnalysis,
     ReceiptAnalysisError,
     ReceiptAnalyzer,
@@ -25,15 +26,7 @@ from expense_tracker.schemas import ReceiptDraftItemRead, ReceiptDraftRead
 
 RECEIPT_AI_PER_MINUTE = 8
 ANALYSIS_MAX_EDGE = 1600
-KNOWN_CATEGORIES = (
-    "Zakupy spożywcze",
-    "Dom i rachunki",
-    "Higiena i kosmetyki",
-    "Transport",
-    "Przyjemności",
-    "Pozostałe",
-)
-_CATEGORY_BY_LABEL = {fold_label(name): name for name in KNOWN_CATEGORIES}
+_CATEGORY_BY_LABEL = {fold_label(name): name for name in CATEGORIES}
 
 
 def receipt_ai_enabled(settings: Settings) -> bool:

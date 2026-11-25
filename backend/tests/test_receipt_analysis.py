@@ -80,12 +80,22 @@ def test_synthetic_image_and_structured_draft():
     assert request["max_tokens"] == 4096
 
 
-@pytest.mark.parametrize("amount", [12.34, "1234", True, -1, 1_000_000_000])
-def test_non_integer_or_invalid_money_rejected(amount):
+@pytest.mark.parametrize(
+    ("amount", "expected"),
+    [
+        (12.34, None),
+        ("1234", 1234),
+        (True, None),
+        (-1, None),
+        (1_000_000_000, None),
+    ],
+)
+def test_money_is_coerced_or_blanked_before_strict_validation(amount, expected):
     payload = draft()
     payload["total_minor"] = amount
-    with pytest.raises(ReceiptAnalysisError, match="niepoprawny"):
-        run_adapter(payload)
+    result, _, _ = run_adapter(payload)
+    assert result.total_minor == expected
+    assert result.total_minor is None or type(result.total_minor) is int
 
 
 def test_inconsistent_sum_is_visible_and_not_corrected():
