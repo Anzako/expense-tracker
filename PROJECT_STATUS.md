@@ -98,6 +98,7 @@ Nie mierzono jakości ani kosztu na prawdziwych paragonach. Analiza na Renderze 
 - `.README.md` jest faktyczną nazwą pliku głównego README; nie zmieniać nazwy bez sprawdzenia odwołań.
 
 ## Zasady pracy i uruchamiania
+- Przed pracą przeczytaj [Decyzje i ustalenia (#17)](https://github.com/Anzako/expense-tracker/issues/17): wspólne, niezależne od gałęzi źródło decyzji.
 - Przed pracą odczytaj `AGENTS.md`, ten status oraz odpowiednie dokumenty. Procedury agentów są w `.agents/skills/` (project-context, safe-start, change-and-commit); stare instrukcje Copilota usunięto. **Przy każdym commicie sprawdź i uaktualnij odpowiednie pliki Markdown w tym samym commicie**, a jeśli nie wymagają zmiany — odnotuj powód.
 - Uruchamiaj z **istniejącego lokalnego repozytorium**. Preferowana lokalizacja na głównym komputerze: `D:\Antek\Repos` (odszukaj katalog repo). Na drugim komputerze sprawdź `C:\Repos` oraz historyczne `C:\repos\expense-tracker`; lokalizacja niepotwierdzona.
 - **Używaj bieżącej skonfigurowanej bazy danych i zachowaj jej dane.** Nie twórz nowej bazy na potrzeby PR, nie resetuj wolumenu, nie wykonuj destrukcyjnych migracji bez zgody. Testy CI mają własną izolowaną bazę testową; nie podłączaj do nich bazy użytkownika.
@@ -152,6 +153,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-27: w `AGENTS.md`, `.README.md` i w „Zasadach pracy” dopisano obowiązek czytania issue #17 oraz sprawdzenia otwartych issues i PR przed pracą. Kodu, testów i bazy nie ruszano.
 - 2026-11-15: osobna linia rabatu obniża cenę poprzedniej pozycji, a napisy `12,0` i `12 zł` są złotymi. Pytest z PostgreSQL 16.15: 291 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: normalizacja szkicu AI przed ścisłą walidacją. Pytest z PostgreSQL 16.15: 265 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Frontendu nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Migracji nie dodano.
 - 2026-11-14: połączono testy kontroli PR #13 oraz `main` z odczytem przez AI. Pytest z PostgreSQL 16.15: 227 passed, 1 skipped. Frontend: 39 testów, lint, format i build. Jedna głowa Alembic: `9f2c6b18e4a7`. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
