@@ -1864,6 +1864,77 @@ main :is(input, textarea, select) {
   color: #a33c2d;
 }
 
+.balances-layout {
+  display: grid;
+  gap: 16px;
+}
+
+.settlement-panel h3 {
+  margin-top: 8px;
+  font-size: 15px;
+}
+
+.settlement-form {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 12px 0 20px;
+}
+
+.settlement-form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 550;
+}
+
+.settlement-form input,
+.settlement-form select {
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.transfer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  text-align: right;
+}
+
+.transfer-actions button,
+.settlement-form button {
+  min-height: 44px;
+}
+
+.transfer-actions small,
+.settlement-canceled {
+  color: var(--muted);
+}
+
+@media (min-width: 700px) {
+  .settlement-form {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .settlement-form .wide {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 700px) {
+  .balances-card li {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .transfer-actions,
+  .transfer-actions button {
+    width: 100%;
+  }
+}
+
 @media (max-width: 700px) {
   nav {
     flex-wrap: wrap;

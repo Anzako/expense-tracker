@@ -107,6 +107,72 @@ export function getGroupBalances(
   return request("/api/groups/" + groupId + "/balances", { signal });
 }
 
+export type SettlementMember = {
+  user_id: string;
+  participant_id: string;
+  display_name: string;
+  is_owner: boolean;
+};
+
+export type SettlementRecord = {
+  id: string;
+  group_id: string;
+  payer_user_id: string;
+  receiver_user_id: string;
+  payer_display_name: string;
+  receiver_display_name: string;
+  amount_minor: string;
+  settled_on: string;
+  note: string | null;
+  created_by_user_id: string;
+  created_at: string;
+  canceled_at: string | null;
+  canceled_by_user_id: string | null;
+  can_cancel: boolean;
+};
+
+export type SettlementList = {
+  actor_user_id: string;
+  actor_is_owner: boolean;
+  members: SettlementMember[];
+  settlements: SettlementRecord[];
+};
+
+export type SettlementInput = {
+  payer_user_id: string;
+  receiver_user_id: string;
+  amount_minor: number;
+  settled_on: string;
+  note?: string;
+};
+
+export function listSettlements(
+  groupId: string,
+  signal?: AbortSignal,
+): Promise<SettlementList> {
+  return request("/api/groups/" + groupId + "/settlements", { signal });
+}
+
+export function createSettlement(
+  groupId: string,
+  payload: SettlementInput,
+): Promise<SettlementRecord> {
+  return request("/api/groups/" + groupId + "/settlements", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function cancelSettlement(
+  groupId: string,
+  settlementId: string,
+): Promise<SettlementRecord> {
+  return request(
+    "/api/groups/" + groupId + "/settlements/" + settlementId + "/cancel",
+    { method: "POST" },
+  );
+}
+
 export class ApiError extends Error {
   readonly status: number;
 

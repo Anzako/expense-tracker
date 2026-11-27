@@ -6,7 +6,11 @@ import pytest
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext
-from expense_tracker.balances import get_group_balances, suggest_transfers
+from expense_tracker.balances import (
+    get_group_balances,
+    suggest_transfers,
+    transfer_amount,
+)
 from expense_tracker.errors import NotFound
 from expense_tracker.schemas import ParticipantBalance
 
@@ -29,6 +33,28 @@ def test_transfers_clear_net_balances_exactly() -> None:
         changes[transfer.from_participant_id] += transfer.amount_minor
         changes[transfer.to_participant_id] -= transfer.amount_minor
     assert all(row.balance_minor + changes[row.participant_id] == 0 for row in balances)
+
+
+def test_transfer_amount_is_only_the_matching_direction() -> None:
+    debtor = UUID(int=1)
+    creditor = UUID(int=2)
+    other = UUID(int=3)
+    balances = [
+        ParticipantBalance(
+            participant_id=debtor, display_name="A", retired=False, balance_minor=-80
+        ),
+        ParticipantBalance(
+            participant_id=other, display_name="B", retired=False, balance_minor=-20
+        ),
+        ParticipantBalance(
+            participant_id=creditor, display_name="C", retired=False, balance_minor=100
+        ),
+    ]
+    transfers = suggest_transfers(balances)
+    assert transfer_amount(transfers, debtor, creditor) == 80
+    assert transfer_amount(transfers, other, creditor) == 20
+    assert transfer_amount(transfers, creditor, debtor) == 0
+    assert transfer_amount(transfers, debtor, other) == 0
 
 
 def test_balance_query_requires_membership_before_reading_expenses() -> None:

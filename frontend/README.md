@@ -46,7 +46,7 @@ Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package
 
 ## Rozliczenia
 
-Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy, niezależnie od miesiąca.
+Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy i nieanulowane spłaty, niezależnie od miesiąca. Przy propozycji jest „Oznacz jako spłacone”. Formularz „Dodaj spłatę” przyjmuje dowolną kwotę w złotych, nie większą niż ta propozycja. Lista ostatnich spłat pozwala anulować wpis płatnikowi, odbiorcy i właścicielowi. Na wąskim ekranie pola i przyciski układają się jeden pod drugim. Funkcja wymaga migracji `d4b7e2a91c58`.
 
 ## Dodawanie z paragonu
 

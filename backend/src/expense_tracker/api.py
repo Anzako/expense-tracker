@@ -42,6 +42,9 @@ from expense_tracker.schemas import (
     ParticipantRead,
     ParticipantRename,
     ReceiptDraftRead,
+    SettlementCreate,
+    SettlementList,
+    SettlementRead,
 )
 from expense_tracker.services import (
     add_participant,
@@ -56,6 +59,11 @@ from expense_tracker.services import (
     update_expense,
     update_group,
     void_expense,
+)
+from expense_tracker.settlements import (
+    cancel_settlement,
+    create_settlement,
+    list_settlements,
 )
 
 
@@ -227,6 +235,46 @@ def get_balances(
     access: AccessContext = access_dependency,
 ) -> GroupBalances:
     return _call(lambda: get_group_balances(session, group_id, access))
+
+
+@router.get("/groups/{group_id}/settlements", response_model=SettlementList)
+def get_settlements(
+    group_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> SettlementList:
+    return _call(lambda: list_settlements(session, group_id, access))
+
+
+@router.post(
+    "/groups/{group_id}/settlements",
+    response_model=SettlementRead,
+    status_code=201,
+)
+def post_settlement(
+    group_id: UUID,
+    payload: SettlementCreate,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> SettlementRead:
+    saved = _call(lambda: create_settlement(session, group_id, payload, access))
+    commit_session(session)
+    return saved
+
+
+@router.post(
+    "/groups/{group_id}/settlements/{settlement_id}/cancel",
+    response_model=SettlementRead,
+)
+def post_cancel_settlement(
+    group_id: UUID,
+    settlement_id: UUID,
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> SettlementRead:
+    saved = _call(lambda: cancel_settlement(session, group_id, settlement_id, access))
+    commit_session(session)
+    return saved
 
 
 @router.get("/groups/{group_id}/expenses", response_model=list[ExpenseRead])

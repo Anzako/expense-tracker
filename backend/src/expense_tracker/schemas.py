@@ -305,3 +305,67 @@ class SuggestedTransfer(BaseModel):
 class GroupBalances(BaseModel):
     balances: list[ParticipantBalance]
     transfers: list[SuggestedTransfer]
+
+
+class SettlementCreate(BaseModel):
+    """A repayment inside the group from the URL. The group id is not a field."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    payer_user_id: UUID
+    receiver_user_id: UUID
+    amount_minor: StrictInt = Field(gt=0, le=MAX_MINOR)
+    settled_on: date
+    note: str | None = Field(default=None, max_length=200)
+
+    @field_validator("note")
+    @classmethod
+    def blank_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value:
+            return None
+        if len(value) > 200:
+            raise ValueError("Notatka może mieć najwyżej 200 znaków.")
+        return value
+
+    @model_validator(mode="after")
+    def distinct_people(self) -> Self:
+        if self.payer_user_id == self.receiver_user_id:
+            raise ValueError("Płatnik i odbiorca muszą być różnymi osobami.")
+        return self
+
+
+class SettlementMember(BaseModel):
+    user_id: UUID
+    participant_id: UUID
+    display_name: str
+    is_owner: bool
+
+
+class SettlementRead(BaseModel):
+    id: UUID
+    group_id: UUID
+    payer_user_id: UUID
+    receiver_user_id: UUID
+    payer_display_name: str
+    receiver_display_name: str
+    amount_minor: int
+    settled_on: date
+    note: str | None
+    created_by_user_id: UUID
+    created_at: datetime
+    canceled_at: datetime | None
+    canceled_by_user_id: UUID | None
+    can_cancel: bool
+
+    @field_serializer("amount_minor", return_type=str)
+    def serialize_amount(self, value: int) -> str:
+        return str(value)
+
+
+class SettlementList(BaseModel):
+    actor_user_id: UUID
+    actor_is_owner: bool
+    members: list[SettlementMember]
+    settlements: list[SettlementRead]

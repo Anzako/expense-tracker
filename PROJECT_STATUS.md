@@ -1,6 +1,24 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-15. Gałąź `cursor/receipt-ai-normalize-a5f9` z `main` (`ecaa88f`). Nie ruszano bazy właściciela i nie dodano migracji.
+Aktualizacja dokumentacji: 2026-11-27. Gałąź `cursor/group-settlements-be76` z `main` (`f510019`). Nie ruszano bazy właściciela. Migracja `d4b7e2a91c58` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia. Dodaje pustą tabelę `settlements` i nie zmienia istniejących wierszy.
+
+## Spłaty w zakładce „Rozliczenia” (2026-11-27)
+
+Członek grupy może zapisać spłatę: kto oddał pieniądze, komu, ile groszy, jakiego dnia i z opcjonalną notatką. Nieanulowana spłata zwiększa saldo uczestnika powiązanego z kontem płatnika i zmniejsza saldo uczestnika powiązanego z odbiorcą. Proponowane przelewy liczą się od tych sald. Anulowanie zostawia wiersz i przywraca saldo.
+
+- Kwota jest całkowitą liczbą groszy. Serwis odrzuca kwotę większą niż bieżąca propozycja przelewu od płatnika do odbiorcy, w tym spłatę między osobami, których ta lista nie łączy.
+- Zapisać i anulować może płatnik, odbiorca albo właściciel grupy. Inny członek dostaje 403. Osoba spoza grupy dostaje 404. Identyfikator grupy z adresu jest sprawdzany przez członkostwo sesji.
+- W interfejsie przy propozycji jest „Oznacz jako spłacone” (cała kwota, po potwierdzeniu). Formularz „Dodaj spłatę” przyjmuje złote jako tekst i zamienia je na grosze bez arytmetyki float. Lista pokazuje ostatnie spłaty i anulowanie, gdy serwer na to pozwala.
+- Stronami spłaty są konta w grupie. Osoba bez konta zostaje w saldzie, ale nie jest płatnikiem ani odbiorcą spłaty.
+- Nie ma edycji spłaty ani klucza chroniącego przed podwójnym wysłaniem tego samego żądania. Korekta to anulowanie i nowy zapis.
+
+Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
+
+- `uv run ruff check .` i `uv run ruff format --check .`: przeszły (61 plików).
+- `uv run pytest -q`: **296 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `d4b7e2a91c58` w górę i w dół oraz zachowanie istniejącej grupy.
+- Frontend: `npm test` **45 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+
+W przeglądarce, na jednorazowej bazie tej weryfikacji (nie baza właściciela), wydatek 10,00 zł podzielony po równo pokazał Antek +5,00 zł i Ala −5,00 zł oraz przelew 5,00 zł. Spłata 2,50 zł zmieniła to na +2,50 zł i −2,50 zł. Anulowanie przywróciło 5,00 zł. „Oznacz jako spłacone” wyzerowało salda i listę przelewów. Przy szerokości około 408 px (okno nie zeszło do 390 px) pola i przyciski były w jednej kolumnie i dało się z nich korzystać. Telefonu właściciela nie używano.
 
 ## Odczyt AI: tolerancyjna normalizacja szkicu (2026-11-15)
 
@@ -82,14 +100,14 @@ Nie mierzono jakości ani kosztu na prawdziwych paragonach. Analiza na Renderze 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
 - PostgreSQL 18 przez `compose.yaml` (tylko usługa `db`); konfiguracja z lokalnego `.env`; SQLAlchemy i Alembic.
-- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku, konta/członkostwa, zdjęcia, pozycje paragonu oraz przypisania pozycji (`9f2c6b18e4a7`). Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie właściciela wymaga osobnego sprawdzenia i kopii.
+- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku, konta/członkostwa, zdjęcia, pozycje paragonu, przypisania pozycji (`9f2c6b18e4a7`) oraz spłaty (`d4b7e2a91c58`). Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie właściciela wymaga osobnego sprawdzenia i kopii.
 - Frontend React/TypeScript/Vite: ekrany sesji, grup, wydatków, budżetu, równego podziału i podziału według pozycji; API w `frontend/src/api.ts`.
 - Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`.
 - Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
-- Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy. Przy podziale według pozycji korzysta z końcowych groszy zapisanych w `equal_shares`.
+- Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy oraz nieanulowanych spłat. Przy podziale według pozycji korzysta z końcowych groszy zapisanych w `equal_shares`. Spłatę zapisuje i anuluje płatnik, odbiorca albo właściciel.
 - „Dodaj z paragonu” odczytuje polski tekst w przeglądarce (Tesseract) albo, gdy backend ma włączone Anthropic, przyciskiem „Odczytaj przez AI”. Oba wyniki trafiają do tego samego edytowalnego formularza. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Sam odczyt AI nic nie zapisuje. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
 - Gdy paragon ma pozycje, formularz pozwala wybrać „Podział według pozycji”. Pozycja dzieli się równo między zaznaczone osoby (domyślnie wszystkich uczestników wydatku). Resztę groszy dostają pierwsze osoby na liście. Różnica kwoty wydatku i sumy pozycji rozchodzi się proporcjonalnie, metodą największej reszty. Przypisania są w `receipt_item_assignments`. Ponowny odczyt, także przez AI, zachowuje przypisania pozycji o tej samej nazwie. Wykres „Na co wydajecie?” rozdziela kwotę wydatku między kategorie tą samą metodą, więc wycinki sumują się do kwoty miesiąca także wtedy, gdy suma pozycji jest inna.
-- Rejestrowanie spłat, podział według sztuk i synchronizacja offline pozostają do wdrożenia. Osobny wybór równego albo proporcjonalnego rabatu ogólnego nie jest w interfejsie; wdrożona różnica sumy jest zawsze proporcjonalna do sumy pozycji.
+- Podział według sztuk i synchronizacja offline pozostają do wdrożenia. Osobny wybór równego albo proporcjonalnego rabatu ogólnego nie jest w interfejsie; wdrożona różnica sumy jest zawsze proporcjonalna do sumy pozycji. Spłaty są wdrożone; osoba bez konta nie może być stroną spłaty.
 - `backend/src/expense_tracker/render_app.py` serwuje zbudowany `frontend/dist` pod tym samym adresem co API. Aplikacja może połączyć się przez `DATABASE_URL` (pula), a Alembic przez `DATABASE_URL_UNPOOLED`. Dla hostów `*.neon.tech` wymuszane jest `sslmode=verify-full`. Lokalna konfiguracja `POSTGRES_*` zostaje. Adres usługi Render wchodzi do istniejącej listy `AUTH_ALLOWED_ORIGINS` ze zmiennej środowiska; w kodzie nie ma na sztywno nazwy hosta.
 
 ## Ważne rozbieżności dokumentacji
@@ -152,6 +170,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-27: spłaty w „Rozliczeniach”. Migracja `d4b7e2a91c58` dodaje pustą tabelę `settlements`. Pytest z PostgreSQL 16: 296 passed, 1 skipped (płatny test). Ruff przeszedł (61 plików). Frontend na Node.js 22.23.4: 45 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: osobna linia rabatu obniża cenę poprzedniej pozycji, a napisy `12,0` i `12 zł` są złotymi. Pytest z PostgreSQL 16.15: 291 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: normalizacja szkicu AI przed ścisłą walidacją. Pytest z PostgreSQL 16.15: 265 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Frontendu nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Migracji nie dodano.
 - 2026-11-14: połączono testy kontroli PR #13 oraz `main` z odczytem przez AI. Pytest z PostgreSQL 16.15: 227 passed, 1 skipped. Frontend: 39 testów, lint, format i build. Jedna głowa Alembic: `9f2c6b18e4a7`. Płatnego wywołania nie było. Bazy właściciela nie ruszano.

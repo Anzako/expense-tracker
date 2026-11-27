@@ -129,16 +129,18 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 
 ## 10. Salda, uproszczone rozliczenia i spłaty
 
-Zakładka „Rozliczenia” pokazuje saldo każdej aktywnej osoby oraz wycofane osoby z niezerowym saldem. Podstawą są wszystkie zatwierdzone wydatki wybranej grupy, niezależnie od miesiąca. Lista „Kto komu ile” podaje proponowane kwoty wyrównania sald. Rejestrowanie wykonanych spłat pozostaje kolejnym etapem.
+Zakładka „Rozliczenia” pokazuje saldo każdej aktywnej osoby oraz wycofane osoby z niezerowym saldem. Podstawą są wszystkie zatwierdzone wydatki wybranej grupy i nieanulowane spłaty, niezależnie od miesiąca. Lista „Kto komu ile” podaje proponowane kwoty wyrównania sald. Przy każdym takim przelewie jest „Oznacz jako spłacone”. Osobny formularz „Dodaj spłatę” przyjmuje płatnika, odbiorcę, kwotę w złotych, datę i opcjonalną notatkę.
 
 - Pierwsza wersja obsługuje wyłącznie PLN.
 - Koszt przypisany osobie i kwota faktycznie przez nią zapłacona są odrębne i wpływają na saldo.
 - Aplikacja dopuszcza uproszczenie przelewów między uczestnikami grupy z zachowaniem ich sald netto.
-- Przykład: Gabi jest winna Bartkowi 50 zł, a Bartek autorowi 50 zł. Można zaproponować przelew 50 zł od Gabi do autora.
-- Można rejestrować częściowe spłaty.
+- Przykład: Gabi jest winna Bartkowi 50 zł, a Bartek autorowi 50 zł. Można zaproponować przelew 50 zł od Gabi do autora. Zapis tej spłaty zeruje salda. Spłata Gabi do Bartka, której nie ma na liście propozycji, jest odrzucana jako nadpłata.
+- Można rejestrować częściowe spłaty, do wysokości bieżącej propozycji przelewu od płatnika do odbiorcy. Większa kwota jest odrzucana.
+- Spłatę może zapisać albo anulować płatnik, odbiorca albo właściciel grupy. Inny członek widzi listę, ale nie zmienia jej. Osoba spoza grupy nie dostaje danych grupy.
+- Anulowanie zostawia wiersz i przywraca saldo. Nie ma edycji ani twardego kasowania.
 - W pierwszej wersji nie ma etapu potwierdzania spłaty przez odbiorcę.
 - Nie uzgodniono integracji płatniczej. Zakres zakłada ewidencję spłat, nie automatyczne wykonywanie przelewów.
-- Uprawnienia do wpisywania, poprawiania i usuwania spłat oraz zasady nadpłaty wymagają doprecyzowania.
+- Stronami spłaty są konta w grupie. Osoba bez konta nadal jest w saldzie, ale nie może być płatnikiem ani odbiorcą zapisanej spłaty.
 
 ## 11. Widoczność i uprawnienia
 
@@ -194,7 +196,7 @@ W Etapie 2 konta logują się unikalnym adresem e-mail i hasłem. Nazwa wyświet
 Pozostałe kwestie:
 
 1. Akceptacja zaproszeń, wyszukiwanie kont i późniejsze łączenie ręcznego uczestnika z kontem.
-2. Uprawnienia do zmiany przypisań cudzych wydatków, usuwania, spłat i oglądania zdjęć; szczegóły konfigurowania ról.
+2. Uprawnienia do zmiany przypisań cudzych wydatków, usuwania i oglądania zdjęć; szczegóły konfigurowania ról. Spłatę zapisuje i anuluje płatnik, odbiorca albo właściciel. Nadpłata ponad bieżącą propozycję przelewu jest odrzucana.
 3. Podział częściowo przypisanej ilości sztuk i ewentualne mieszanie metod w jednej pozycji.
 4. Domyślna metoda i dokładne reguły rabatu na cały paragon. Dla podziału według pozycji różnica sumy jest już proporcjonalna do sumy pozycji; wybór metody równej dla tej różnicy nadal nie jest w interfejsie.
 5. Obsługa niespójnej sumy, opłat dodatkowych, kaucji, zwrotów i nadpłat. Różnica sumy przy podziale według pozycji jest rozdzielana, a nie ukrywana. Pozostałe opłaty nadal nie mają osobnego modelu.
