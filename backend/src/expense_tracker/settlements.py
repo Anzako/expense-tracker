@@ -18,33 +18,47 @@ from expense_tracker.models import (
 )
 from expense_tracker.schemas import (
     MAX_MINOR,
+    SETTLEMENT_AMOUNT_INVALID,
+    SETTLEMENT_SAME_PERSON,
     SettlementCreate,
     SettlementList,
     SettlementMember,
     SettlementRead,
+    settlement_day_problem,
 )
+
+DEFAULT_SETTLEMENT_LIMIT = 50
+MAX_SETTLEMENT_LIMIT = 100
+LIMIT_INVALID = "Liczba spłat na liście musi być od 1 do 100."
 
 NOT_MEMBERS = "Płatnik i odbiorca muszą być aktywnymi członkami tej grupy."
 SETTLEMENT_FORBIDDEN = (
     "Spłatę może zapisać albo anulować tylko płatnik, odbiorca albo właściciel grupy."
 )
-SAME_PERSON = "Płatnik i odbiorca muszą być różnymi osobami."
-AMOUNT_INVALID = "Kwota spłaty musi być dodatnią całkowitą liczbą groszy."
+SAME_PERSON = SETTLEMENT_SAME_PERSON
+AMOUNT_INVALID = SETTLEMENT_AMOUNT_INVALID
 SETTLEMENT_MISSING = "Nie znaleziono spłaty."
 ALREADY_CANCELED = "Ta spłata jest już anulowana."
 
 
 def list_settlements(
-    session: Session, group_id: UUID, access: AccessContext
+    session: Session,
+    group_id: UUID,
+    access: AccessContext,
+    limit: int = DEFAULT_SETTLEMENT_LIMIT,
 ) -> SettlementList:
     actor = require_membership(session, group_id, access)
+    bounded = _list_limit(limit)
     return SettlementList(
         actor_user_id=actor.user_id,
         actor_is_owner=actor.is_owner,
+        limit=bounded,
         members=_members(session, group_id),
         settlements=[
             _read_row(row, payer_name, receiver_name, actor)
-            for row, payer_name, receiver_name in _rows(session, group_id)
+            for row, payer_name, receiver_name in _rows(
+                session, group_id, limit=bounded
+            )
         ],
     )
 
@@ -58,6 +72,9 @@ def create_settlement(
     actor = require_membership(session, group_id, access)
     _lock_group(session, group_id)
     amount = _amount_minor(data.amount_minor)
+    date_problem = settlement_day_problem(data.settled_on)
+    if date_problem is not None:
+        raise InvalidData(date_problem)
     if data.payer_user_id == data.receiver_user_id:
         raise InvalidData(SAME_PERSON)
     payer = _active_member(session, group_id, data.payer_user_id)
@@ -130,6 +147,12 @@ def _can_manage(
     return actor.is_owner or actor.user_id in {payer_user_id, receiver_user_id}
 
 
+def _list_limit(limit: int) -> int:
+    if type(limit) is not int or not 1 <= limit <= MAX_SETTLEMENT_LIMIT:
+        raise InvalidData(LIMIT_INVALID)
+    return limit
+
+
 def _amount_minor(amount: int) -> int:
     if isinstance(amount, bool) or not isinstance(amount, int):
         raise InvalidData(AMOUNT_INVALID)
@@ -172,12 +195,12 @@ def _members(session: Session, group_id: UUID) -> list[SettlementMember]:
     ]
 
 
-def _rows(session: Session, group_id: UUID):
+def _rows(session: Session, group_id: UUID, limit: int | None = None):
     payer_member = aliased(GroupMembership)
     receiver_member = aliased(GroupMembership)
     payer = aliased(GroupParticipant)
     receiver = aliased(GroupParticipant)
-    return session.execute(
+    statement = (
         select(Settlement, payer.display_name, receiver.display_name)
         .join(
             payer_member,
@@ -198,6 +221,9 @@ def _rows(session: Session, group_id: UUID):
         .where(Settlement.group_id == group_id)
         .order_by(Settlement.created_at.desc(), Settlement.id.desc())
     )
+    if limit is not None:
+        statement = statement.limit(limit)
+    return session.execute(statement)
 
 
 def _read_one(

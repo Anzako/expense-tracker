@@ -13,7 +13,13 @@ from expense_tracker.anthropic_receipts import AnthropicReceiptAnalyzer
 from expense_tracker.auth_dependencies import protect_mutation
 from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
-from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
+from expense_tracker.errors import (
+    Conflict,
+    Forbidden,
+    InvalidData,
+    NotFound,
+    UnbalancedBalances,
+)
 from expense_tracker.models import Group, GroupParticipant
 from expense_tracker.receipt_ai import (
     consume_receipt_attempt,
@@ -94,6 +100,8 @@ def _call[T](action: Callable[[], T]) -> T:
         raise HTTPException(status_code=409, detail=exc.message) from exc
     except InvalidData as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
+    except UnbalancedBalances as exc:
+        raise HTTPException(status_code=500, detail=exc.message) from exc
 
 
 _AI_STATUS = {
@@ -240,10 +248,11 @@ def get_balances(
 @router.get("/groups/{group_id}/settlements", response_model=SettlementList)
 def get_settlements(
     group_id: UUID,
+    limit: int = Query(default=50),
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> SettlementList:
-    return _call(lambda: list_settlements(session, group_id, access))
+    return _call(lambda: list_settlements(session, group_id, access, limit))
 
 
 @router.post(

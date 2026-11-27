@@ -134,6 +134,7 @@ export type SettlementRecord = {
 export type SettlementList = {
   actor_user_id: string;
   actor_is_owner: boolean;
+  limit: number;
   members: SettlementMember[];
   settlements: SettlementRecord[];
 };

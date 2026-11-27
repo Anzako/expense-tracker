@@ -141,6 +141,11 @@ Zakładka „Rozliczenia” pokazuje saldo każdej aktywnej osoby oraz wycofane 
 - W pierwszej wersji nie ma etapu potwierdzania spłaty przez odbiorcę.
 - Nie uzgodniono integracji płatniczej. Zakres zakłada ewidencję spłat, nie automatyczne wykonywanie przelewów.
 - Stronami spłaty są konta w grupie. Osoba bez konta nadal jest w saldzie, ale nie może być płatnikiem ani odbiorcą zapisanej spłaty.
+- Formularz „Dodaj spłatę” zaczyna od pierwszej propozycji przelewu, której obie strony mają konto. Gdy takiej pary nie ma, płatnikiem jest zalogowana osoba.
+- Ta sama osoba jako płatnik i odbiorca dostaje komunikat „Płatnik i odbiorca muszą być różnymi osobami.”
+- Data spłaty mieści się między 2000-01-01 a rokiem od dzisiaj. Kwota 0, ujemna, ułamkowa albo logiczna jest odrzucana po polsku jako nieprawidłowe grosze.
+- Lista pokazuje najnowsze spłaty. Domyślnie jest ich 50, a parametr `limit` przyjmuje od 1 do 100.
+- Drugie wysłanie formularza w tej samej chwili nie wysyła drugiej prośby. Osobnego klucza idempotencji w bazie nie ma.
 
 ## 11. Widoczność i uprawnienia
 

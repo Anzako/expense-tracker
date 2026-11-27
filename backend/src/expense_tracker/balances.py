@@ -5,6 +5,7 @@ A settlement adds that many grosze to the payer's participant and subtracts
 them from the receiver's participant. Canceled settlements are ignored.
 """
 
+import logging
 from collections import deque
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy import func, select, union_all
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, require_membership
+from expense_tracker.errors import UnbalancedBalances
 from expense_tracker.models import (
     EqualShare,
     Expense,
@@ -20,6 +22,9 @@ from expense_tracker.models import (
     Settlement,
 )
 from expense_tracker.schemas import GroupBalances, ParticipantBalance, SuggestedTransfer
+
+logger = logging.getLogger(__name__)
+UNBALANCED_MESSAGE = "Salda grupy nie sumują się do zera."
 
 
 def get_group_balances(
@@ -97,7 +102,18 @@ def get_group_balances(
         )
         for person_id, name, retired_at, amount in people
     ]
-    return GroupBalances(balances=balances, transfers=suggest_transfers(balances))
+    try:
+        transfers = suggest_transfers(balances)
+    except UnbalancedBalances:
+        report_unbalanced(group_id)
+        raise
+    return GroupBalances(balances=balances, transfers=transfers)
+
+
+def report_unbalanced(group_id: UUID) -> None:
+    """Log the group id only, then stop the request. Amounts stay out of the log."""
+    logger.error("group_balances_inconsistent group_id=%s", group_id)
+    raise UnbalancedBalances(UNBALANCED_MESSAGE)
 
 
 def transfer_amount(
@@ -143,5 +159,5 @@ def suggest_transfers(balances: list[ParticipantBalance]) -> list[SuggestedTrans
         if credit > amount:
             creditors.appendleft((creditor, credit - amount))
     if debtors or creditors:
-        raise ValueError("Group balances do not sum to zero.")
+        raise UnbalancedBalances(UNBALANCED_MESSAGE)
     return transfers

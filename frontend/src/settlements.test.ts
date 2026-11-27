@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  beginSubmit,
   canManageSettlement,
+  defaultSettlementParties,
+  endSubmit,
   formatSettlementDate,
   fullTransferAmount,
   owedMinor,
   settlementAmountMinor,
+  settlementPartyError,
   todayIso,
   transferPayBlocker,
 } from "./settlements.ts";
@@ -65,6 +69,72 @@ test("a transfer can be marked paid only for members with accounts", () => {
     transferPayBlocker("owner", true, null, "bartek"),
     "Zapis spłaty dotyczy osób, które mają konto w grupie.",
   );
+});
+
+test("the form defaults to the first proposed transfer", () => {
+  const members = [
+    { user_id: "antek", participant_id: "p-antek", display_name: "Antek" },
+    { user_id: "ala", participant_id: "p-ala", display_name: "Ala" },
+    { user_id: "ola", participant_id: "p-ola", display_name: "Ola" },
+  ];
+  assert.deepEqual(
+    defaultSettlementParties(
+      [
+        {
+          from_participant_id: "p-ala",
+          to_participant_id: "p-antek",
+          amount_minor: "500",
+        },
+      ],
+      members,
+      "antek",
+    ),
+    { payerUserId: "ala", receiverUserId: "antek" },
+  );
+  assert.deepEqual(
+    defaultSettlementParties(
+      [
+        {
+          from_participant_id: "guest",
+          to_participant_id: "p-antek",
+          amount_minor: "100",
+        },
+        {
+          from_participant_id: "p-ola",
+          to_participant_id: "p-antek",
+          amount_minor: "200",
+        },
+      ],
+      members,
+      "antek",
+    ),
+    { payerUserId: "ola", receiverUserId: "antek" },
+  );
+  assert.deepEqual(defaultSettlementParties([], members, "antek"), {
+    payerUserId: "antek",
+    receiverUserId: "ala",
+  });
+});
+
+test("the same person is not described as a permission error", () => {
+  assert.equal(
+    settlementPartyError("antek", true, "ala", "ala"),
+    "Płatnik i odbiorca muszą być różnymi osobami.",
+  );
+  assert.equal(
+    settlementPartyError("ola", false, "ala", "bartek"),
+    "Spłatę może zapisać płatnik, odbiorca albo właściciel grupy.",
+  );
+  assert.equal(settlementPartyError("ala", false, "ala", "bartek"), null);
+});
+
+test("a second submit in the same turn does not start another request", () => {
+  const guard = { current: false };
+  assert.equal(beginSubmit(guard), true);
+  assert.equal(beginSubmit(guard), false);
+  assert.equal(guard.current, true);
+  endSubmit(guard);
+  assert.equal(beginSubmit(guard), true);
 });
 
 test("formats the settlement day from the calendar text", () => {

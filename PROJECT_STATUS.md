@@ -12,11 +12,13 @@ Członek grupy może zapisać spłatę: kto oddał pieniądze, komu, ile groszy,
 - Stronami spłaty są konta w grupie. Osoba bez konta zostaje w saldzie, ale nie jest płatnikiem ani odbiorcą spłaty.
 - Nie ma edycji spłaty ani klucza chroniącego przed podwójnym wysłaniem tego samego żądania. Korekta to anulowanie i nowy zapis.
 
+Po recenzji PR formularz zaczyna od pierwszej propozycji przelewu. Ta sama osoba jako płatnik i odbiorca dostaje komunikat, że to muszą być różne osoby. Zła kwota spłaty (zero, ujemna, ułamek, wartość logiczna) i data spoza zakresu 2000-01-01 do roku od dzisiaj wracają po polsku. Lista pokazuje najwyżej 50 najnowszych spłat; `limit` może być od 1 do 100. Drugie wysłanie formularza w tej samej chwili nie idzie drugi raz do serwera. Klucza idempotencji nie dodano, bo wymagałby nowej kolumny. Gdy salda nie sumują się do zera, odpowiedź ma polski komunikat i status 500, a log zawiera identyfikator grupy bez kwot i nazw. Limit kwoty wobec bieżącej propozycji przelewu zostaje bez zmian.
+
 Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
 
 - `uv run ruff check .` i `uv run ruff format --check .`: przeszły (61 plików).
-- `uv run pytest -q`: **296 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `d4b7e2a91c58` w górę i w dół oraz zachowanie istniejącej grupy.
-- Frontend: `npm test` **45 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+- `uv run pytest -q`: **301 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `d4b7e2a91c58` w górę i w dół oraz zachowanie istniejącej grupy.
+- Frontend: `npm test` **48 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
 
 W przeglądarce, na jednorazowej bazie tej weryfikacji (nie baza właściciela), wydatek 10,00 zł podzielony po równo pokazał Antek +5,00 zł i Ala −5,00 zł oraz przelew 5,00 zł. Spłata 2,50 zł zmieniła to na +2,50 zł i −2,50 zł. Anulowanie przywróciło 5,00 zł. „Oznacz jako spłacone” wyzerowało salda i listę przelewów. Przy szerokości około 408 px (okno nie zeszło do 390 px) pola i przyciski były w jednej kolumnie i dało się z nich korzystać. Telefonu właściciela nie używano.
 
@@ -170,6 +172,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-27: poprawki spłat po recenzji. Formularz zaczyna od propozycji przelewu, złe kwoty i daty są po polsku, lista ma limit, a niespójne saldo nie kończy się nieobsłużonym błędem. Pytest z PostgreSQL 16: 301 passed, 1 skipped (płatny test). Ruff przeszedł (61 plików). Frontend na Node.js 22.23.4: 48 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Limitu kwoty wobec propozycji przelewu nie zmieniano.
 - 2026-11-27: spłaty w „Rozliczeniach”. Migracja `d4b7e2a91c58` dodaje pustą tabelę `settlements`. Pytest z PostgreSQL 16: 296 passed, 1 skipped (płatny test). Ruff przeszedł (61 plików). Frontend na Node.js 22.23.4: 45 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: osobna linia rabatu obniża cenę poprzedniej pozycji, a napisy `12,0` i `12 zł` są złotymi. Pytest z PostgreSQL 16.15: 291 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: normalizacja szkicu AI przed ścisłą walidacją. Pytest z PostgreSQL 16.15: 265 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Frontendu nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Migracji nie dodano.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   cancelSettlement,
@@ -9,13 +9,16 @@ import {
 import type { GroupBalances, SettlementList } from "./api";
 import { formatMoney } from "./money";
 import {
-  canManageSettlement,
+  beginSubmit,
+  defaultSettlementParties,
+  endSubmit,
   formatSettlementDate,
   fullTransferAmount,
   memberByParticipant,
   memberByUser,
   owedMinor,
   settlementAmountMinor,
+  settlementPartyError,
   todayIso,
   transferPayBlocker,
 } from "./settlements";
@@ -32,6 +35,7 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
   const [amountText, setAmountText] = useState("");
   const [settledOn, setSettledOn] = useState(() => todayIso());
   const [note, setNote] = useState("");
+  const submitGuard = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,14 +47,13 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
         if (controller.signal.aborted) return;
         setBalances(nextBalances);
         setLedger(nextLedger);
-        setPayerId((current) => current || nextLedger.actor_user_id);
-        setReceiverId((current) => {
-          if (current) return current;
-          const other = nextLedger.members.find(
-            (member) => member.user_id !== nextLedger.actor_user_id,
-          );
-          return other?.user_id ?? "";
-        });
+        const choice = defaultSettlementParties(
+          nextBalances.transfers,
+          nextLedger.members,
+          nextLedger.actor_user_id,
+        );
+        setPayerId((current) => current || choice.payerUserId);
+        setReceiverId((current) => current || choice.receiverUserId);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted)
@@ -64,7 +67,7 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
   }, [groupId, attempt]);
 
   async function runChange(action: () => Promise<unknown>) {
-    if (pending) return;
+    if (!beginSubmit(submitGuard)) return;
     setPending(true);
     setActionError("");
     try {
@@ -77,6 +80,7 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
           : "Nie udało się zapisać spłaty.",
       );
     } finally {
+      endSubmit(submitGuard);
       setPending(false);
     }
   }
@@ -108,6 +112,12 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
   );
   const payer = memberByUser(accounts.members, payerId);
   const receiver = memberByUser(accounts.members, receiverId);
+  const partyError = settlementPartyError(
+    accounts.actor_user_id,
+    accounts.actor_is_owner,
+    payerId,
+    receiverId,
+  );
   const cap =
     payer && receiver && payer.user_id !== receiver.user_id
       ? owedMinor(
@@ -150,21 +160,12 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
 
   function submitSettlement(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!payer || !receiver) {
-      setActionError("Wybierz płatnika i odbiorcę.");
+    if (partyError) {
+      setActionError(partyError);
       return;
     }
-    if (
-      !canManageSettlement(
-        accounts.actor_user_id,
-        accounts.actor_is_owner,
-        payer.user_id,
-        receiver.user_id,
-      )
-    ) {
-      setActionError(
-        "Spłatę może zapisać płatnik, odbiorca albo właściciel grupy.",
-      );
+    if (!payer || !receiver) {
+      setActionError("Wybierz płatnika i odbiorcę.");
       return;
     }
     let amount: number;
@@ -379,11 +380,11 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
               />
             </label>
             <p className="split-note wide">
-              {payer && receiver && payer.user_id !== receiver.user_id
-                ? cap > 0n
+              {partyError
+                ? partyError
+                : cap > 0n
                   ? `Najwyżej ${formatMoney(cap)} przy obecnym saldzie.`
-                  : "Ta para nie ma teraz proponowanego przelewu."
-                : "Wybierz dwie różne osoby."}
+                  : "Ta para nie ma teraz proponowanego przelewu."}
             </p>
             <div className="wide">
               <button className="primary" type="submit" disabled={pending}>
@@ -393,6 +394,9 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
           </form>
         )}
         <h3 id="settlement-list-heading">Ostatnie spłaty</h3>
+        <p className="split-note">
+          Najnowsze spłaty, najwyżej {accounts.limit}.
+        </p>
         {accounts.settlements.length === 0 ? (
           <p>Nie ma jeszcze zapisanych spłat.</p>
         ) : (

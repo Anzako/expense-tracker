@@ -303,7 +303,10 @@ Wdrożona tabela, migracja `d4b7e2a91c58`. Wcześniejsza propozycja z `from_part
 - Wpis jest rejestracją rzeczywistej spłaty, bez oczekiwania na potwierdzenie odbiorcy.
 - Częściowa spłata to zwykły wpis na mniejszą kwotę. Nie jest przypisana do jednego paragonu. Serwis odrzuca kwotę większą niż bieżąca propozycja przelewu od uczestnika płatnika do uczestnika odbiorcy.
 - Zapisać i anulować może płatnik, odbiorca albo właściciel grupy. Serwis blokuje wiersz grupy na czas zapisu.
-- Klucz idempotencji `client_request_id` nadal nie jest zapisany.
+- Klucz idempotencji `client_request_id` nadal nie jest zapisany. Formularz blokuje drugie wysłanie w tej samej chwili; nowej kolumny na to nie dodajemy.
+- `settled_on` w bazie jest zwykłą datą. Serwis przyjmuje dzień od 2000-01-01 do roku od dzisiaj.
+- Lista API zwraca najnowsze wiersze, domyślnie 50 i najwyżej 100. To limit zapytania, nie ograniczenie tabeli.
+- Gdy salda grupy nie sumują się do zera, odczyt nie kończy się nieobsłużonym błędem. Serwer zapisuje w logu identyfikator grupy, bez kwot i nazw, i zwraca polski komunikat.
 
 ### Saldo jest wyliczane, nie ręcznie edytowane
 

@@ -1,9 +1,10 @@
-from datetime import date, datetime
-from typing import Literal, Self
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     EmailStr,
     Field,
@@ -13,8 +14,53 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 MAX_MINOR = 99_999_999_999
+EARLIEST_SETTLEMENT_ON = date(2000, 1, 1)
+SETTLEMENT_DATE_SPAN_DAYS = 366
+SETTLEMENT_AMOUNT_INVALID = "Kwota spłaty musi być dodatnią całkowitą liczbą groszy."
+SETTLEMENT_SAME_PERSON = "Płatnik i odbiorca muszą być różnymi osobami."
+SETTLEMENT_DATE_FORMAT = "Podaj datę spłaty jako RRRR-MM-DD."
+SETTLEMENT_DATE_RANGE = "Data spłaty musi być między 2000-01-01 a rokiem od dzisiaj."
+
+
+def settlement_amount(value: object) -> int:
+    """Accept a positive grosze int. Reject bools, floats and other types."""
+    if type(value) is int and 0 < value <= MAX_MINOR:
+        return value
+    raise PydanticCustomError("settlement_amount", SETTLEMENT_AMOUNT_INVALID)
+
+
+def settlement_day_problem(value: date) -> str | None:
+    latest = date.today() + timedelta(days=SETTLEMENT_DATE_SPAN_DAYS)
+    if value < EARLIEST_SETTLEMENT_ON or value > latest:
+        return SETTLEMENT_DATE_RANGE
+    return None
+
+
+def settlement_day(value: object) -> date:
+    """Accept a calendar day inside the supported settlement window."""
+    parsed: date | None
+    if isinstance(value, datetime):
+        parsed = value.date()
+    elif isinstance(value, date):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            parsed = None
+    else:
+        parsed = None
+    if parsed is None:
+        raise PydanticCustomError("settlement_date", SETTLEMENT_DATE_FORMAT)
+    problem = settlement_day_problem(parsed)
+    if problem is not None:
+        raise PydanticCustomError("settlement_date_range", problem)
+    return parsed
+
+
 GroupKind = Literal["home", "personal", "trip", "other"]
 BUDGET_OUT_OF_RANGE = (
     "Budżet miesięczny musi być większy od zera i nie większy niż dopuszczalna kwota."
@@ -314,8 +360,8 @@ class SettlementCreate(BaseModel):
 
     payer_user_id: UUID
     receiver_user_id: UUID
-    amount_minor: StrictInt = Field(gt=0, le=MAX_MINOR)
-    settled_on: date
+    amount_minor: Annotated[int, BeforeValidator(settlement_amount)]
+    settled_on: Annotated[date, BeforeValidator(settlement_day)]
     note: str | None = Field(default=None, max_length=200)
 
     @field_validator("note")
@@ -332,7 +378,7 @@ class SettlementCreate(BaseModel):
     @model_validator(mode="after")
     def distinct_people(self) -> Self:
         if self.payer_user_id == self.receiver_user_id:
-            raise ValueError("Płatnik i odbiorca muszą być różnymi osobami.")
+            raise PydanticCustomError("settlement_same_person", SETTLEMENT_SAME_PERSON)
         return self
 
 
@@ -367,5 +413,6 @@ class SettlementRead(BaseModel):
 class SettlementList(BaseModel):
     actor_user_id: UUID
     actor_is_owner: bool
+    limit: int
     members: list[SettlementMember]
     settlements: list[SettlementRead]

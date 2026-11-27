@@ -1,12 +1,14 @@
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 from conftest import CSRF, TEST_PASSWORD
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from expense_tracker.errors import UnbalancedBalances
 from expense_tracker.main import app
 from expense_tracker.models import GroupMembership
 
@@ -364,6 +366,77 @@ def test_simplified_transfer_settlement_clears_net_balances(
             home.bartek.participant_id: "0",
             home.ola.participant_id: "0",
         }
+
+
+def test_settlement_validation_messages_are_polish(client: TestClient) -> None:
+    url = f"/api/groups/{uuid4()}/settlements"
+    payer = str(uuid4())
+    body = {
+        "payer_user_id": payer,
+        "receiver_user_id": str(uuid4()),
+        "amount_minor": 10,
+        "settled_on": date.today().isoformat(),
+    }
+    for amount in (0, -1, 1.5, True, "20"):
+        response = client.post(url, json={**body, "amount_minor": amount})
+        assert response.status_code == 422, response.text
+        assert "dodatnią całkowitą liczbą groszy" in response.text
+        assert "Input should" not in response.text
+    too_old = client.post(url, json={**body, "settled_on": "1999-12-31"})
+    assert too_old.status_code == 422
+    assert "2000-01-01" in too_old.text
+    too_far = client.post(
+        url,
+        json={**body, "settled_on": (date.today() + timedelta(days=400)).isoformat()},
+    )
+    assert too_far.status_code == 422
+    assert "rokiem od dzisiaj" in too_far.text
+    same = client.post(url, json={**body, "receiver_user_id": payer})
+    assert same.status_code == 422
+    assert "różnymi osobami" in same.text
+    assert "właściciel" not in same.text
+
+
+def test_settlement_list_is_limited(client: TestClient, engine: Engine) -> None:
+    with open_household(engine, client) as home:
+        _expense(
+            client,
+            home.root,
+            home.bartek.participant_id,
+            [home.ala.participant_id, home.bartek.participant_id],
+            100,
+        )
+        first = _pay(
+            client, home.root, home.ala.user_id, home.bartek.user_id, 20, note="starsza"
+        )
+        second = _pay(
+            client, home.root, home.ala.user_id, home.bartek.user_id, 10, note="nowsza"
+        )
+        assert first.status_code == 201 and second.status_code == 201
+        listed = client.get(f"{home.root}/settlements", params={"limit": 1})
+        assert listed.status_code == 200, listed.text
+        payload = listed.json()
+        assert payload["limit"] == 1
+        assert [row["id"] for row in payload["settlements"]] == [second.json()["id"]]
+        assert client.get(f"{home.root}/settlements").json()["limit"] == 50
+        for bad in (0, 101):
+            rejected = client.get(f"{home.root}/settlements", params={"limit": bad})
+            assert rejected.status_code == 422
+            assert "od 1 do 100" in rejected.text
+
+
+def test_unbalanced_balances_are_a_polish_server_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group = client.post("/api/groups", json={"name": "Dom"}).json()
+
+    def raise_unbalanced(_rows: object) -> None:
+        raise UnbalancedBalances("Salda grupy nie sumują się do zera.")
+
+    monkeypatch.setattr("expense_tracker.balances.suggest_transfers", raise_unbalanced)
+    response = client.get(f"/api/groups/{group['id']}/balances")
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Salda grupy nie sumują się do zera."
 
 
 def test_odd_grosz_settlement_uses_exact_minor_units(

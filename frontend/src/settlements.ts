@@ -26,6 +26,56 @@ export function formatSettlementDate(isoDate: string): string {
   return `${match[3]}.${match[2]}.${match[1]}`;
 }
 
+export const SAME_PERSON_MESSAGE =
+  "Płatnik i odbiorca muszą być różnymi osobami.";
+
+/** First proposed transfer whose both sides have accounts, otherwise the actor. */
+export function defaultSettlementParties(
+  transfers: readonly TransferGrosze[],
+  members: readonly SettlementParty[],
+  actorUserId: string,
+): { payerUserId: string; receiverUserId: string } {
+  for (const transfer of transfers) {
+    const payer = memberByParticipant(members, transfer.from_participant_id);
+    const receiver = memberByParticipant(members, transfer.to_participant_id);
+    if (payer && receiver && payer.user_id !== receiver.user_id) {
+      return { payerUserId: payer.user_id, receiverUserId: receiver.user_id };
+    }
+  }
+  const other = members.find((member) => member.user_id !== actorUserId);
+  return {
+    payerUserId: actorUserId,
+    receiverUserId: other?.user_id ?? "",
+  };
+}
+
+export function settlementPartyError(
+  actorUserId: string,
+  actorIsOwner: boolean,
+  payerUserId: string,
+  receiverUserId: string,
+): string | null {
+  if (!payerUserId || !receiverUserId) return "Wybierz płatnika i odbiorcę.";
+  if (payerUserId === receiverUserId) return SAME_PERSON_MESSAGE;
+  if (
+    !canManageSettlement(actorUserId, actorIsOwner, payerUserId, receiverUserId)
+  ) {
+    return "Spłatę może zapisać płatnik, odbiorca albo właściciel grupy.";
+  }
+  return null;
+}
+
+/** True only for the first caller until `endSubmit`. */
+export function beginSubmit(guard: { current: boolean }): boolean {
+  if (guard.current) return false;
+  guard.current = true;
+  return true;
+}
+
+export function endSubmit(guard: { current: boolean }): void {
+  guard.current = false;
+}
+
 export function canManageSettlement(
   actorUserId: string,
   actorIsOwner: boolean,
