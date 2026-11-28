@@ -3,7 +3,7 @@ name: safe-start
 description: Start Expense Tracker on Windows for local use or phone access over HTTPS while preserving the existing PostgreSQL data.
 ---
 # Safe start (Windows / PowerShell)
-1. Locate the EXISTING working copy: check `D:\Antek\Repos` first on the main PC; on the other PC inspect `C:\Repos` and historical `C:\repos\expense-tracker`. Confirm `git remote -v`, `git status` and `compose.yaml`; do not guess a path.
+1. Locate the existing working copy and confirm its remote, branch, working tree status and Compose configuration.
 2. Read `backend/README.md` and `frontend/README.md`. Inspect the current `.env` without printing secrets. Do not replace it.
 3. Start Docker Desktop if necessary. From the verified repo root run `docker compose ps`, inspect existing volume and configuration, then `docker compose up -d db`. Never use `down -v` or recreate/reset the volume.
 4. Check `docker compose exec db pg_isready -U expense_tracker -d expense_tracker`. Verify backend connection settings target this existing DB.

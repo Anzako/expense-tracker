@@ -44,7 +44,7 @@ Przed jakąkolwiek pracą każdy agent (Cursor, Codex/ChatGPT i inni) ma:
 
 ## Local startup and data preservation
 - When asked to start the application, ALWAYS use the existing, current local working copy, never a newly cloned copy, temporary checkout or PR-specific directory.
-- Preferred known location on the main computer: `D:\\Antek\\Repos` (find the `expense-tracker` Git worktree within it). Another computer's path is uncertain: inspect `C:\\Repos` and `C:\\repos\\expense-tracker`; an older observed path was `C:\\repos\\expense-tracker`. Never treat these as verified current paths.
+- Locate the existing worktree and verify its remote and branch before using it.
 - Before starting: locate the repo, verify its remote and branch, inspect `git status`, check existing `.env` without exposing secrets, `docker compose ps`, and the existing PostgreSQL volume/connection. Do not overwrite local changes or automatically pull when that risks conflicts.
 - ALWAYS use the currently configured existing database and its persisted data. Never create a new application database, substitute a test database, reinitialize a Docker volume, or use a fresh database just to implement/test a PR.
 - CI's isolated disposable PostgreSQL test service is an existing exception for CI only; do not connect tests to or mutate the user's real database. For local tests, prefer mocks or explicitly approved isolated tests; ask before anything requiring a separate DB.

@@ -42,3 +42,16 @@ local_receipts/
 .tmp/
 temp/
 .neon
+
+# Local TLS credentials and database backups
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+backup/
+backups/
+*.dump
+*.bak
+*.sql.gz
