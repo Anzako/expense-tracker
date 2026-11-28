@@ -26,6 +26,7 @@ Z telefonu korzystaj z osobnego serwera HTTPS pod adresem Wi-Fi komputera, np. n
 6. Odśwież stronę — dodany wydatek zostaje. Przyciski „Edytuj” i „Anuluj” zapisują zmianę w bazie. Anulowany wydatek zachowuje udziały i historię.
 7. Otwórz „Osoby”, dodaj kogoś, spróbuj dodać to samo imię inną wielkością liter i wycofaj osobę, która nie jest ostatnia.
 8. W formularzu wydatku wpisz imię, które już jest na liście — wybrana zostanie ta osoba, bez drugiej pozycji.
+9. Nazwa grupy w nagłówku otwiera listę. Wybór zostaje po odświeżeniu. Przesunięcie palcem w lewo lub prawo po treści zmienia grupę.
 
 Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Podział kategorii i pasek budżetu są wizualizacjami, nie rozliczeniem między użytkownikami. „Twój udział w płatnościach” to suma wpisów opłaconych przez uczestnika przypisanego do zalogowanego konta.
 
@@ -40,7 +41,7 @@ npm run format:check
 npm run build
 ```
 
-Testy wykorzystują wbudowany runner Node.js; sprawdzają parsowanie, walidację i formatowanie kwot. `build` sprawdza typy i tworzy pliki w ignorowanym `dist/`. `npm run format` poprawia formatowanie.
+Testy wykorzystują wbudowany runner Node.js; sprawdzają parsowanie, walidację i formatowanie kwot oraz klawiaturę menu grupy. `build` sprawdza typy i tworzy pliki w ignorowanym `dist/`. `npm run format` poprawia formatowanie.
 
 Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package-lock.json`. Folderów `node_modules` i `dist` nie przenosimy przez Git.
 
