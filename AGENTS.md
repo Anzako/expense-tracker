@@ -1,5 +1,13 @@
 # Expense Tracker — project rules
 
+## Zanim zaczniesz pracę
+
+Przed jakąkolwiek pracą każdy agent (Cursor, Codex/ChatGPT i inni) ma:
+
+- Przeczytać przypięte issue [Decyzje i ustalenia](https://github.com/Anzako/expense-tracker/issues/17). To wspólne, niezależne od gałęzi źródło prawdy dla decyzji. Ma pierwszeństwo przed nieaktualnymi zapisami w dokumentacji.
+- Sprawdzić otwarte issues i otwarte pull requesty: co już jest robione i gdzie (która gałąź, który PR). Nie dublować tej pracy. Gdy zadanie pokrywa się z otwartym PR, przerwać i zgłosić to zamiast zaczynać równoległą pracę.
+- W treści PR podać powiązane issue (`Closes #N`, gdy PR je kończy). Nową decyzję zgłaszać komentarzem pod #17. Agent sam jej nie podejmuje.
+
 ## Architecture
 - Backend: Python, FastAPI, Pydantic, SQLAlchemy.
 - Database: PostgreSQL; schema changes must use Alembic migrations.
