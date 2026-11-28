@@ -95,3 +95,94 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: expense_tracker
+          POSTGRES_PASSWORD: ci-test-password
+          POSTGRES_DB: expense_tracker
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U expense_tracker -d expense_tracker"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: expense_tracker
+      POSTGRES_PASSWORD: ci-test-password
+      POSTGRES_DB: expense_tracker
+      SESSION_COOKIE_SECURE: "false"
+      RECEIPT_AI_PROVIDER: disabled
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend and migrate test database
+        working-directory: backend
+        run: |
+          uv sync --locked --python 3.13
+          uv run --locked alembic upgrade head
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend and Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright
+        run: |
+          (
+            cd backend
+            exec uv run --locked uvicorn expense_tracker.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+          ) > "$RUNNER_TEMP/e2e-backend.log" 2>&1 &
+          backend_pid=$!
+          npm --prefix frontend run dev -- --port 5173 --strictPort > "$RUNNER_TEMP/e2e-vite.log" 2>&1 &
+          vite_pid=$!
+          trap 'kill "$backend_pid" "$vite_pid" 2>/dev/null || true' EXIT
+
+          wait_for_http() {
+            for attempt in {1..45}; do
+              if curl --fail --silent --max-time 2 "$1" > /dev/null; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "Timed out waiting for $1" >&2
+            cat "$2" >&2
+            return 1
+          }
+          wait_for_http http://127.0.0.1:8000/health "$RUNNER_TEMP/e2e-backend.log"
+          wait_for_http http://127.0.0.1:5173/ "$RUNNER_TEMP/e2e-vite.log"
+          npm --prefix frontend run test:e2e
+
+      - name: Upload Playwright report and failure artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-e2e
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
