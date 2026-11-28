@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 from expense_tracker.access import AccessContext, get_access_context
 from expense_tracker.anthropic_receipts import AnthropicReceiptAnalyzer
 from expense_tracker.auth_dependencies import protect_mutation
+from expense_tracker.balance_entries import (
+    cancel_balance_entry,
+    create_balance_entry,
+    list_balance_entries,
+)
 from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import (
@@ -36,6 +41,9 @@ from expense_tracker.receipts import (
 )
 from expense_tracker.schemas import (
     AppCapabilities,
+    BalanceEntryCreate,
+    BalanceEntryList,
+    BalanceEntryRead,
     ExpenseRead,
     ExpenseUpdate,
     ExpenseWithReceipt,
@@ -48,9 +56,6 @@ from expense_tracker.schemas import (
     ParticipantRead,
     ParticipantRename,
     ReceiptDraftRead,
-    SettlementCreate,
-    SettlementList,
-    SettlementRead,
 )
 from expense_tracker.services import (
     add_participant,
@@ -65,11 +70,6 @@ from expense_tracker.services import (
     update_expense,
     update_group,
     void_expense,
-)
-from expense_tracker.settlements import (
-    cancel_settlement,
-    create_settlement,
-    list_settlements,
 )
 
 
@@ -245,43 +245,43 @@ def get_balances(
     return _call(lambda: get_group_balances(session, group_id, access))
 
 
-@router.get("/groups/{group_id}/settlements", response_model=SettlementList)
-def get_settlements(
+@router.get("/groups/{group_id}/balance-entries", response_model=BalanceEntryList)
+def get_balance_entries(
     group_id: UUID,
     limit: int = Query(default=50),
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
-) -> SettlementList:
-    return _call(lambda: list_settlements(session, group_id, access, limit))
+) -> BalanceEntryList:
+    return _call(lambda: list_balance_entries(session, group_id, access, limit))
 
 
 @router.post(
-    "/groups/{group_id}/settlements",
-    response_model=SettlementRead,
+    "/groups/{group_id}/balance-entries",
+    response_model=BalanceEntryRead,
     status_code=201,
 )
-def post_settlement(
+def post_balance_entry(
     group_id: UUID,
-    payload: SettlementCreate,
+    payload: BalanceEntryCreate,
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
-) -> SettlementRead:
-    saved = _call(lambda: create_settlement(session, group_id, payload, access))
+) -> BalanceEntryRead:
+    saved = _call(lambda: create_balance_entry(session, group_id, payload, access))
     commit_session(session)
     return saved
 
 
 @router.post(
-    "/groups/{group_id}/settlements/{settlement_id}/cancel",
-    response_model=SettlementRead,
+    "/groups/{group_id}/balance-entries/{entry_id}/cancel",
+    response_model=BalanceEntryRead,
 )
-def post_cancel_settlement(
+def post_cancel_balance_entry(
     group_id: UUID,
-    settlement_id: UUID,
+    entry_id: UUID,
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
-) -> SettlementRead:
-    saved = _call(lambda: cancel_settlement(session, group_id, settlement_id, access))
+) -> BalanceEntryRead:
+    saved = _call(lambda: cancel_balance_entry(session, group_id, entry_id, access))
     commit_session(session)
     return saved
 

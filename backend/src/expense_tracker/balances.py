@@ -1,25 +1,25 @@
-"""Read-only group balances from confirmed shares and open settlements.
+"""Read-only group balances from confirmed shares and open balance entries.
 
 ``equal_shares`` stores the final grosze for both equal and item splits.
-A settlement adds that many grosze to the payer's participant and subtracts
-them from the receiver's participant. Canceled settlements are ignored.
+An open settlement adds that many grosze to the payer and subtracts them from
+the receiver. An open debt does the opposite: the debtor's balance falls and
+the creditor's rises. Canceled entries are ignored. Nothing is stored as a sum.
 """
 
 import logging
 from collections import deque
 from uuid import UUID
 
-from sqlalchemy import func, select, union_all
+from sqlalchemy import case, func, select, union_all
 from sqlalchemy.orm import Session
 
 from expense_tracker.access import AccessContext, require_membership
 from expense_tracker.errors import UnbalancedBalances
 from expense_tracker.models import (
+    BalanceEntry,
     EqualShare,
     Expense,
-    GroupMembership,
     GroupParticipant,
-    Settlement,
 )
 from expense_tracker.schemas import GroupBalances, ParticipantBalance, SuggestedTransfer
 
@@ -36,19 +36,24 @@ def get_group_balances(
         .where(Expense.group_id == group_id, Expense.status == "confirmed")
         .cte()
     )
-    open_settlements = (
+    open_entries = (
         select(
-            Settlement.payer_user_id,
-            Settlement.receiver_user_id,
-            Settlement.amount_minor,
+            BalanceEntry.kind,
+            BalanceEntry.from_participant_id,
+            BalanceEntry.to_participant_id,
+            BalanceEntry.amount_minor,
         )
-        .where(Settlement.group_id == group_id, Settlement.canceled_at.is_(None))
-        .cte("open_settlements")
+        .where(BalanceEntry.group_id == group_id, BalanceEntry.canceled_at.is_(None))
+        .cte("open_balance_entries")
     )
-    members = (
-        select(GroupMembership.user_id, GroupMembership.participant_id)
-        .where(GroupMembership.group_id == group_id)
-        .cte("settlement_members")
+    paid_back = open_entries.c.kind == "settlement"
+    from_amount = case(
+        (paid_back, open_entries.c.amount_minor),
+        else_=-open_entries.c.amount_minor,
+    )
+    to_amount = case(
+        (paid_back, -open_entries.c.amount_minor),
+        else_=open_entries.c.amount_minor,
     )
     movements = union_all(
         select(
@@ -60,17 +65,13 @@ def get_group_balances(
             (-EqualShare.amount_minor).label("amount"),
         ).join(confirmed, confirmed.c.id == EqualShare.expense_id),
         select(
-            members.c.participant_id.label("participant_id"),
-            open_settlements.c.amount_minor.label("amount"),
-        )
-        .select_from(open_settlements)
-        .join(members, members.c.user_id == open_settlements.c.payer_user_id),
+            open_entries.c.from_participant_id.label("participant_id"),
+            from_amount.label("amount"),
+        ).select_from(open_entries),
         select(
-            members.c.participant_id.label("participant_id"),
-            (-open_settlements.c.amount_minor).label("amount"),
-        )
-        .select_from(open_settlements)
-        .join(members, members.c.user_id == open_settlements.c.receiver_user_id),
+            open_entries.c.to_participant_id.label("participant_id"),
+            to_amount.label("amount"),
+        ).select_from(open_entries),
     ).subquery()
     totals = (
         select(

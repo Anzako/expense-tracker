@@ -1,18 +1,48 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DEBT_PERMISSION_MESSAGE,
+  NO_ACCOUNT_MESSAGE,
+  RETIRED_PARTY_MESSAGE,
+  SAME_PERSON_MESSAGE,
+  SETTLEMENT_PERMISSION_MESSAGE,
   beginSubmit,
-  canManageSettlement,
-  defaultSettlementParties,
+  defaultEntryParties,
   endSubmit,
+  entryAmountProblem,
+  entryKindLabel,
+  entryPartyError,
   formatSettlementDate,
   fullTransferAmount,
   owedMinor,
+  partyLabels,
+  permissionMessage,
   settlementAmountMinor,
-  settlementPartyError,
   todayIso,
   transferPayBlocker,
 } from "./settlements.ts";
+import type { EntryParty } from "./settlements.ts";
+
+const antek: EntryParty = {
+  user_id: "antek",
+  participant_id: "p-antek",
+  display_name: "Antek",
+};
+const ala: EntryParty = {
+  user_id: "ala",
+  participant_id: "p-ala",
+  display_name: "Ala",
+};
+const ola: EntryParty = {
+  user_id: "ola",
+  participant_id: "p-ola",
+  display_name: "Ola",
+};
+const guest: EntryParty = {
+  user_id: null,
+  participant_id: "guest",
+  display_name: "Gość",
+};
 
 test("parses złoty text into grosze without binary float", () => {
   assert.equal(settlementAmountMinor("12,99"), 1299);
@@ -51,34 +81,86 @@ test("owed amount follows only the proposed direction", () => {
   assert.equal(owedMinor(transfers, "ala", "bartek"), 0n);
 });
 
-test("payer, receiver and owner may record a settlement", () => {
-  assert.equal(canManageSettlement("ala", false, "ala", "bartek"), true);
-  assert.equal(canManageSettlement("bartek", false, "ala", "bartek"), true);
-  assert.equal(canManageSettlement("owner", true, "ala", "bartek"), true);
-  assert.equal(canManageSettlement("ola", false, "ala", "bartek"), false);
-  assert.equal(canManageSettlement("ala", true, "ala", "ala"), false);
+test("a debt ignores the proposed transfer cap and a settlement does not", () => {
+  assert.equal(entryAmountProblem("debt", 500n, 0n), "ok");
+  assert.equal(entryAmountProblem("debt", 1n, 70n), "ok");
+  assert.equal(entryAmountProblem("settlement", 70n, 70n), "ok");
+  assert.equal(entryAmountProblem("settlement", 71n, 70n), "over");
+  assert.equal(entryAmountProblem("settlement", 1n, 0n), "none");
 });
 
-test("a transfer can be marked paid only for members with accounts", () => {
-  assert.equal(transferPayBlocker("ala", false, "ala", "bartek"), null);
+test("labels name a debt and a settlement without a category", () => {
+  assert.equal(entryKindLabel("debt"), "Dług");
+  assert.equal(entryKindLabel("settlement"), "Spłata");
+  assert.deepEqual(partyLabels("debt"), {
+    from: "Kto jest winien",
+    to: "Komu",
+  });
+  assert.deepEqual(partyLabels("settlement"), {
+    from: "Płatnik",
+    to: "Odbiorca",
+  });
+});
+
+test("two accounts: payer, receiver and owner may record either kind", () => {
   assert.equal(
-    transferPayBlocker("ola", false, "ala", "bartek"),
-    "Tę spłatę może zapisać płatnik, odbiorca albo właściciel grupy.",
+    permissionMessage("ala", false, "ala", "bartek", "settlement"),
+    null,
   );
   assert.equal(
-    transferPayBlocker("owner", true, null, "bartek"),
-    "Zapis spłaty dotyczy osób, które mają konto w grupie.",
+    permissionMessage("bartek", false, "ala", "bartek", "debt"),
+    null,
+  );
+  assert.equal(permissionMessage("owner", true, "ala", "bartek", "debt"), null);
+  assert.equal(
+    permissionMessage("ola", false, "ala", "bartek", "settlement"),
+    SETTLEMENT_PERMISSION_MESSAGE,
+  );
+  assert.equal(
+    permissionMessage("ola", false, "ala", "bartek", "debt"),
+    DEBT_PERMISSION_MESSAGE,
   );
 });
 
-test("the form defaults to the first proposed transfer", () => {
-  const members = [
-    { user_id: "antek", participant_id: "p-antek", display_name: "Antek" },
-    { user_id: "ala", participant_id: "p-ala", display_name: "Ala" },
-    { user_id: "ola", participant_id: "p-ola", display_name: "Ola" },
-  ];
+test("a side without an account is managed by the account side or the owner", () => {
+  assert.equal(permissionMessage("ala", false, null, "ala", "debt"), null);
+  assert.equal(
+    permissionMessage("owner", true, null, "ala", "settlement"),
+    null,
+  );
+  assert.equal(
+    permissionMessage("ola", false, null, "ala", "debt"),
+    NO_ACCOUNT_MESSAGE,
+  );
+  assert.equal(
+    permissionMessage("ola", false, null, null, "settlement"),
+    NO_ACCOUNT_MESSAGE,
+  );
+  assert.equal(permissionMessage("owner", true, null, null, "debt"), null);
+});
+
+test("marking a transfer paid allows a person without an account", () => {
+  assert.equal(transferPayBlocker("ala", false, ala, antek), null);
+  assert.equal(
+    transferPayBlocker("ola", false, ala, antek),
+    SETTLEMENT_PERMISSION_MESSAGE,
+  );
+  assert.equal(transferPayBlocker("antek", false, guest, antek), null);
+  assert.equal(transferPayBlocker("owner", true, guest, antek), null);
+  assert.equal(
+    transferPayBlocker("ola", false, guest, antek),
+    NO_ACCOUNT_MESSAGE,
+  );
+  assert.equal(
+    transferPayBlocker("owner", true, undefined, antek),
+    RETIRED_PARTY_MESSAGE,
+  );
+});
+
+test("the form defaults to the first active proposed transfer", () => {
+  const members = [antek, ala, ola];
   assert.deepEqual(
-    defaultSettlementParties(
+    defaultEntryParties(
       [
         {
           from_participant_id: "p-ala",
@@ -89,13 +171,13 @@ test("the form defaults to the first proposed transfer", () => {
       members,
       "antek",
     ),
-    { payerUserId: "ala", receiverUserId: "antek" },
+    { fromParticipantId: "p-ala", toParticipantId: "p-antek" },
   );
   assert.deepEqual(
-    defaultSettlementParties(
+    defaultEntryParties(
       [
         {
-          from_participant_id: "guest",
+          from_participant_id: "retired",
           to_participant_id: "p-antek",
           amount_minor: "100",
         },
@@ -108,24 +190,49 @@ test("the form defaults to the first proposed transfer", () => {
       members,
       "antek",
     ),
-    { payerUserId: "ola", receiverUserId: "antek" },
+    { fromParticipantId: "p-ola", toParticipantId: "p-antek" },
   );
-  assert.deepEqual(defaultSettlementParties([], members, "antek"), {
-    payerUserId: "antek",
-    receiverUserId: "ala",
+  assert.deepEqual(
+    defaultEntryParties(
+      [
+        {
+          from_participant_id: "guest",
+          to_participant_id: "p-antek",
+          amount_minor: "100",
+        },
+      ],
+      [guest, ...members],
+      "antek",
+    ),
+    { fromParticipantId: "guest", toParticipantId: "p-antek" },
+  );
+  assert.deepEqual(defaultEntryParties([], members, "antek"), {
+    fromParticipantId: "p-antek",
+    toParticipantId: "p-ala",
   });
 });
 
 test("the same person is not described as a permission error", () => {
   assert.equal(
-    settlementPartyError("antek", true, "ala", "ala"),
-    "Płatnik i odbiorca muszą być różnymi osobami.",
+    entryPartyError("antek", true, "p-ala", "p-ala", "ala", "ala", "debt"),
+    SAME_PERSON_MESSAGE,
   );
   assert.equal(
-    settlementPartyError("ola", false, "ala", "bartek"),
-    "Spłatę może zapisać płatnik, odbiorca albo właściciel grupy.",
+    entryPartyError(
+      "ola",
+      false,
+      "p-ala",
+      "p-bartek",
+      "ala",
+      "bartek",
+      "settlement",
+    ),
+    SETTLEMENT_PERMISSION_MESSAGE,
   );
-  assert.equal(settlementPartyError("ala", false, "ala", "bartek"), null);
+  assert.equal(
+    entryPartyError("ala", false, "p-ala", "guest", "ala", null, "debt"),
+    null,
+  );
 });
 
 test("a second submit in the same turn does not start another request", () => {

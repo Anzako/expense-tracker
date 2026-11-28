@@ -1,6 +1,26 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-28. Gałąź `cursor/group-settlements-be76` połączona z `main` (`a96076b`, PR #18). Nie ruszano bazy właściciela. Migracja `d4b7e2a91c58` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia. Dodaje pustą tabelę `settlements` i nie zmienia istniejących wierszy.
+Aktualizacja dokumentacji: 2026-11-28. Gałąź `cursor/balance-entries-debts-48f7` nie jest scalona z `main`. Nie ruszano bazy właściciela. Migracja `e6a1c9d84f20` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia. Na Renderze `alembic upgrade head` odpala się przy starcie usługi.
+
+## Długi i spłaty w jednej tabeli (2026-11-28)
+
+Zakładka „Rozliczenia” zapisuje dwa rodzaje wpisów w `balance_entries`: dług (`debt`) i spłatę (`settlement`). Stronami są uczestnicy grupy, także bez konta. Saldo jest liczone w locie i nic nie jest zapisywane jako suma: wydatki + długi − spłaty. Dług od A do B (A jest winien B) obniża saldo A i podnosi saldo B. Spłata działa jak dotychczas: podnosi saldo płatnika i obniża saldo odbiorcy. Anulowanie zostawia wiersz. Proponowane przelewy biorą się z tych sald.
+
+- Kwota jest całkowitą liczbą groszy, większą od zera i nie większą niż 99 999 999 999. Dług nie ma limitu proponowanego przelewu. Spłata nadal nie może przekroczyć bieżącej propozycji przelewu od płatnika do odbiorcy (issue #19 bez zmian).
+- Nowy wpis nie przyjmuje osoby wycofanej.
+- Gdy jedna strona nie ma konta, zapisuje i anuluje strona z kontem albo właściciel. Między dwoma kontami: płatnik, odbiorca albo właściciel. Inny członek dostaje 403. Osoba spoza grupy dostaje 404.
+- Formularz ma wybór „Dług” albo „Spłata”, obie aktywne osoby, kwotę, datę i opcjonalną notatkę. Nie ma nazwy ani kategorii. Zniknął komunikat o dwóch kontach. Historia pokazuje rodzaj i anulowanie. Poniżej 700 px pola są w jednej kolumnie, a przyciski rodzaju mają wysokość dotykową.
+- Data mieści się między 2000-01-01 a rokiem od dzisiaj. Złe kwoty i daty wracają po polsku. Lista ma domyślnie 50 i najwyżej 100 wpisów. Drugie wysłanie formularza w tej samej chwili nie idzie drugi raz. CSRF zostaje.
+
+Migracja `e6a1c9d84f20` zmienia nazwę `settlements` na `balance_entries`, dopisuje `kind` (istniejące wiersze to `settlement`) i zamienia konta stron na uczestników powiązanych z tymi kontami w tej grupie. Gdy strony nie da się zmapować, podniesienie się wycofuje i zostawia starą tabelę. Cofnięcie odmawia pracy, gdy jest dług albo strona bez konta, i nie kasuje tych wierszy. Pusta tabela przechodzi w obie strony. Spłata, której obie strony mają konto, wraca przy cofnięciu do `payer_user_id` i `receiver_user_id`.
+
+Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4.
+
+- `uv run ruff check .` i `uv run ruff format --check .`: przeszły (62 pliki).
+- `uv run pytest -q`: **305 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `e6a1c9d84f20` w górę i w dół, mapowanie istniejącej spłaty oraz odmowę cofnięcia przy długu i przy stronie bez konta.
+- Frontend: `npm test` **51 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+
+W przeglądarce, na jednorazowej bazie tej weryfikacji (nie baza właściciela), przy szerokości 390 px formularz pokazał „Dług” i „Spłatę” oraz osoby Antek i Gabi, w tym osobę bez konta. Dług 10,00 zł od Gabi do Antka dał +10,00 zł i −10,00 zł. Spłata 15,00 zł została odrzucona komunikatem o 10,00 zł, widocznym nad przyciskiem, a salda zostały. Anulowanie wróciło do zera. Pola były w jednej kolumnie, bez poziomego przewijania. Telefonu właściciela nie używano.
 
 ## Spłaty w zakładce „Rozliczenia” (2026-11-27)
 
@@ -102,14 +122,14 @@ Nie mierzono jakości ani kosztu na prawdziwych paragonach. Analiza na Renderze 
 ## Potwierdzone w kodzie repozytorium
 - Backend: FastAPI, `/health`, API grup, uczestników i wydatków, rejestracja/logowanie, sesje i kontrola członkostwa; pliki `auth_api.py`, `auth_service.py`, `auth_dependencies.py`, `access.py`.
 - PostgreSQL 18 przez `compose.yaml` (tylko usługa `db`); konfiguracja z lokalnego `.env`; SQLAlchemy i Alembic.
-- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku, konta/członkostwa, zdjęcia, pozycje paragonu, przypisania pozycji (`9f2c6b18e4a7`) oraz spłaty (`d4b7e2a91c58`). Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie właściciela wymaga osobnego sprawdzenia i kopii.
+- Migracje obejmują grupy, uczestników, wydatki, unikalność aktywnych nazw, rodzaj `personal`, budżet miesięczny, równy podział wydatku, konta/członkostwa, zdjęcia, pozycje paragonu, przypisania pozycji (`9f2c6b18e4a7`), spłaty (`d4b7e2a91c58`) oraz przemianowanie ich na `balance_entries` z rodzajem dług/spłata (`e6a1c9d84f20`). Migracje istnieją w repozytorium — ich wykonanie na bieżącej bazie właściciela wymaga osobnego sprawdzenia i kopii.
 - Frontend React/TypeScript/Vite: ekrany sesji, grup, wydatków, budżetu, równego podziału i podziału według pozycji; API w `frontend/src/api.ts`.
 - Testy backendu w `backend/tests/`, testy frontendu w `frontend/src/*.test.ts`, CI w `.github/workflows/ci.yml`.
 - Specyfikacja produktu: `PRODUCT_SPEC.md`; projekt danych: `DATABASE_DESIGN.md`; uruchamianie: `.README.md`, `backend/README.md`, `frontend/README.md`.
-- Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy oraz nieanulowanych spłat. Przy podziale według pozycji korzysta z końcowych groszy zapisanych w `equal_shares`. Spłatę zapisuje i anuluje płatnik, odbiorca albo właściciel.
+- Zakładka „Rozliczenia” pokazuje salda osób i proponowane przelewy na podstawie wszystkich zatwierdzonych wydatków grupy oraz nieanulowanych długów i spłat. Przy podziale według pozycji korzysta z końcowych groszy zapisanych w `equal_shares`. Wpis między dwoma kontami zapisuje i anuluje płatnik, odbiorca albo właściciel. Gdy jedna strona nie ma konta, robi to strona z kontem albo właściciel.
 - „Dodaj z paragonu” odczytuje polski tekst w przeglądarce (Tesseract) albo, gdy backend ma włączone Anthropic, przyciskiem „Odczytaj przez AI”. Oba wyniki trafiają do tego samego edytowalnego formularza. Po zatwierdzeniu zapisuje zdjęcie i pozycje w PostgreSQL. Sam odczyt AI nic nie zapisuje. Raport sumuje pozycje według kategorii. Członkowie grupy mogą podejrzeć zdjęcie przy wydatku.
 - Gdy paragon ma pozycje, formularz pozwala wybrać „Podział według pozycji”. Pozycja dzieli się równo między zaznaczone osoby (domyślnie wszystkich uczestników wydatku). Resztę groszy dostają pierwsze osoby na liście. Różnica kwoty wydatku i sumy pozycji rozchodzi się proporcjonalnie, metodą największej reszty. Przypisania są w `receipt_item_assignments`. Ponowny odczyt, także przez AI, zachowuje przypisania pozycji o tej samej nazwie. Wykres „Na co wydajecie?” rozdziela kwotę wydatku między kategorie tą samą metodą, więc wycinki sumują się do kwoty miesiąca także wtedy, gdy suma pozycji jest inna.
-- Podział według sztuk i synchronizacja offline pozostają do wdrożenia. Osobny wybór równego albo proporcjonalnego rabatu ogólnego nie jest w interfejsie; wdrożona różnica sumy jest zawsze proporcjonalna do sumy pozycji. Spłaty są wdrożone; osoba bez konta nie może być stroną spłaty.
+- Podział według sztuk i synchronizacja offline pozostają do wdrożenia. Osobny wybór równego albo proporcjonalnego rabatu ogólnego nie jest w interfejsie; wdrożona różnica sumy jest zawsze proporcjonalna do sumy pozycji. Długi i spłaty są wdrożone. Stroną wpisu może być osoba bez konta. Limit kwoty spłaty nadal jest bieżącą propozycją przelewu (issue #19).
 - `backend/src/expense_tracker/render_app.py` serwuje zbudowany `frontend/dist` pod tym samym adresem co API. Aplikacja może połączyć się przez `DATABASE_URL` (pula), a Alembic przez `DATABASE_URL_UNPOOLED`. Dla hostów `*.neon.tech` wymuszane jest `sslmode=verify-full`. Lokalna konfiguracja `POSTGRES_*` zostaje. Adres usługi Render wchodzi do istniejącej listy `AUTH_ALLOWED_ORIGINS` ze zmiennej środowiska; w kodzie nie ma na sztywno nazwy hosta.
 
 ## Ważne rozbieżności dokumentacji
@@ -173,6 +193,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-28: długi i spłaty w `balance_entries`. Migracja `e6a1c9d84f20` przenosi strony z kont na uczestników. Pytest z PostgreSQL 16: 305 passed, 1 skipped (płatny test). Ruff przeszedł (62 pliki). Frontend na Node.js 22.23.4: 51 testów, lint, format i build. W przeglądarce przy 390 px dług, odrzucona nadpłata i anulowanie zadziałały na jednorazowej bazie. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Limitu kwoty spłaty wobec propozycji przelewu nie zmieniano.
 - 2026-11-28: połączono `main` (`a96076b`, PR #18) z gałęzią spłat. Zostają i obowiązek czytania issue #17, i opis spłat. Limitu kwoty wobec propozycji przelewu nie zmieniano. Po połączeniu ruff przeszedł (61 plików), a pytest dał 301 passed, 1 skipped (płatny test). Kodu spłat nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-27: w `AGENTS.md`, `.README.md` i w „Zasadach pracy” dopisano obowiązek czytania issue #17 oraz sprawdzenia otwartych issues i PR przed pracą. Kodu, testów i bazy nie ruszano.
 - 2026-11-27: poprawki spłat po recenzji. Formularz zaczyna od propozycji przelewu, złe kwoty i daty są po polsku, lista ma limit, a niespójne saldo nie kończy się nieobsłużonym błędem. Pytest z PostgreSQL 16: 301 passed, 1 skipped (płatny test). Ruff przeszedł (61 plików). Frontend na Node.js 22.23.4: 48 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Limitu kwoty wobec propozycji przelewu nie zmieniano.

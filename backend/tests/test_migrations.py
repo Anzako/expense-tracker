@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -670,7 +670,7 @@ def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
         "Zakupy sprzed migracji",
         2,
         300,
-        "d4b7e2a91c58",
+        "e6a1c9d84f20",
     )
     with migration_engine.connect() as connection:
         assert (
@@ -706,7 +706,7 @@ def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
             connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            == "d4b7e2a91c58"
+            == "e6a1c9d84f20"
         )
         assert (
             connection.execute(
@@ -725,7 +725,7 @@ def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
         "Zakupy sprzed migracji",
         2,
         300,
-        "d4b7e2a91c58",
+        "e6a1c9d84f20",
     )
 
 
@@ -740,7 +740,7 @@ def test_settlement_migration_keeps_existing_group_and_blocks_on_rows(
             text("INSERT INTO groups (id, name) VALUES (:id, 'Dom przed spłatami')"),
             {"id": group_id},
         )
-    command.upgrade(config, "head")
+    command.upgrade(config, "d4b7e2a91c58")
     with migration_engine.connect() as connection:
         assert (
             connection.execute(
@@ -888,7 +888,7 @@ def test_settlement_migration_keeps_existing_group_and_blocks_on_rows(
             ).scalar_one()
             == "Dom przed spłatami"
         )
-    command.upgrade(config, "head")
+    command.upgrade(config, "d4b7e2a91c58")
     with migration_engine.connect() as connection:
         assert (
             connection.execute(text("SELECT count(*) FROM settlements")).scalar_one()
@@ -899,4 +899,315 @@ def test_settlement_migration_keeps_existing_group_and_blocks_on_rows(
                 text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
             ).scalar_one()
             == "Dom przed spłatami"
+        )
+
+
+HEAD_REVISION = "e6a1c9d84f20"
+
+
+def _revision(engine: Engine) -> str:
+    with engine.connect() as connection:
+        return connection.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+
+
+def test_balance_entry_migration_maps_accounts_and_refuses_unmappable_rows(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "d4b7e2a91c58")
+    group_id = uuid4()
+    payer_id, receiver_id = uuid4(), uuid4()
+    payer_participant, receiver_participant = uuid4(), uuid4()
+    settlement_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name) VALUES (:id, 'Dom przed długami')"),
+            {"id": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO users (id, email, display_name, password_hash)
+                VALUES
+                    (:payer, 'payer-debt@example.org', 'Ala', 'hash'),
+                    (:receiver, 'receiver-debt@example.org', 'Bartek', 'hash')
+            """),
+            {"payer": payer_id, "receiver": receiver_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_participants
+                    (id, group_id, display_name, name_key)
+                VALUES
+                    (:payer, :group, 'Ala', 'ala'),
+                    (:receiver, :group, 'Bartek', 'bartek')
+            """),
+            {
+                "payer": payer_participant,
+                "receiver": receiver_participant,
+                "group": group_id,
+            },
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_memberships
+                    (id, group_id, user_id, participant_id)
+                VALUES
+                    (:payer_member, :group, :payer, :payer_participant),
+                    (:receiver_member, :group, :receiver, :receiver_participant)
+            """),
+            {
+                "payer_member": uuid4(),
+                "receiver_member": uuid4(),
+                "group": group_id,
+                "payer": payer_id,
+                "receiver": receiver_id,
+                "payer_participant": payer_participant,
+                "receiver_participant": receiver_participant,
+            },
+        )
+        connection.execute(
+            text("""
+                INSERT INTO settlements (
+                    id, group_id, payer_user_id, receiver_user_id,
+                    amount_minor, settled_on, note, created_by_user_id
+                ) VALUES (
+                    :id, :group, :payer, :receiver, 250, DATE '2026-11-01',
+                    'zwrot za chleb', :payer
+                )
+            """),
+            {
+                "id": settlement_id,
+                "group": group_id,
+                "payer": payer_id,
+                "receiver": receiver_id,
+            },
+        )
+
+    command.upgrade(config, "head")
+    assert _revision(migration_engine) == HEAD_REVISION
+    with migration_engine.connect() as connection:
+        stored = connection.execute(
+            text("""
+                SELECT kind, from_participant_id, to_participant_id,
+                       amount_minor, note, settled_on, created_by_user_id, group_id
+                FROM balance_entries WHERE id = :id
+            """),
+            {"id": settlement_id},
+        ).one()
+        assert tuple(stored) == (
+            "settlement",
+            payer_participant,
+            receiver_participant,
+            250,
+            "zwrot za chleb",
+            date(2026, 11, 1),
+            payer_id,
+            group_id,
+        )
+        assert (
+            connection.execute(
+                text("SELECT to_regclass('public.settlements')")
+            ).scalar_one()
+            is None
+        )
+        kind_check = connection.execute(
+            text("""
+                SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                WHERE conname = 'ck_balance_entries_kind'
+            """)
+        ).scalar_one()
+        assert "debt" in kind_check and "settlement" in kind_check
+
+    command.downgrade(config, "d4b7e2a91c58")
+    with migration_engine.connect() as connection:
+        restored = connection.execute(
+            text("""
+                SELECT payer_user_id, receiver_user_id, amount_minor, note
+                FROM settlements WHERE id = :id
+            """),
+            {"id": settlement_id},
+        ).one()
+        assert tuple(restored) == (payer_id, receiver_id, 250, "zwrot za chleb")
+        assert (
+            connection.execute(
+                text("SELECT to_regclass('public.balance_entries')")
+            ).scalar_one()
+            is None
+        )
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom przed długami"
+        )
+
+    command.upgrade(config, "head")
+    debt_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("""
+                INSERT INTO balance_entries (
+                    id, group_id, kind, from_participant_id, to_participant_id,
+                    amount_minor, settled_on, created_by_user_id
+                ) VALUES (
+                    :id, :group, 'debt', :payer_participant, :receiver_participant,
+                    40, DATE '2026-11-02', :payer
+                )
+            """),
+            {
+                "id": debt_id,
+                "group": group_id,
+                "payer_participant": payer_participant,
+                "receiver_participant": receiver_participant,
+                "payer": payer_id,
+            },
+        )
+    with pytest.raises(Exception, match="debts or have a party without an account"):
+        command.downgrade(config, "d4b7e2a91c58")
+    assert _revision(migration_engine) == HEAD_REVISION
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT kind FROM balance_entries WHERE id = :id"),
+                {"id": debt_id},
+            ).scalar_one()
+            == "debt"
+        )
+        assert (
+            connection.execute(
+                text("SELECT amount_minor FROM balance_entries WHERE id = :id"),
+                {"id": settlement_id},
+            ).scalar_one()
+            == 250
+        )
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM balance_entries WHERE id = :id"), {"id": debt_id}
+        )
+
+    guest_id = uuid4()
+    guest_entry = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("""
+                INSERT INTO group_participants
+                    (id, group_id, display_name, name_key)
+                VALUES (:id, :group, 'Gabi', 'gabi')
+            """),
+            {"id": guest_id, "group": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO balance_entries (
+                    id, group_id, kind, from_participant_id, to_participant_id,
+                    amount_minor, settled_on, created_by_user_id
+                ) VALUES (
+                    :id, :group, 'settlement', :payer_participant, :guest,
+                    15, DATE '2026-11-03', :payer
+                )
+            """),
+            {
+                "id": guest_entry,
+                "group": group_id,
+                "payer_participant": payer_participant,
+                "guest": guest_id,
+                "payer": payer_id,
+            },
+        )
+    with pytest.raises(Exception, match="party without an account"):
+        command.downgrade(config, "d4b7e2a91c58")
+    assert _revision(migration_engine) == HEAD_REVISION
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM balance_entries WHERE id = :id"), {"id": guest_entry}
+        )
+    command.downgrade(config, "d4b7e2a91c58")
+    with migration_engine.connect() as connection:
+        restored = connection.execute(
+            text("""
+                SELECT payer_user_id, receiver_user_id, amount_minor
+                FROM settlements WHERE id = :id
+            """),
+            {"id": settlement_id},
+        ).one()
+        assert tuple(restored) == (payer_id, receiver_id, 250)
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom przed długami"
+        )
+
+
+def test_balance_entry_migration_rolls_back_when_account_has_no_participant(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "d4b7e2a91c58")
+    group_id = uuid4()
+    payer_id, receiver_id = uuid4(), uuid4()
+    settlement_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name) VALUES (:id, 'Dom bez mapowania')"),
+            {"id": group_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO users (id, email, display_name, password_hash)
+                VALUES
+                    (:payer, 'orphan-payer@example.org', 'Ala', 'hash'),
+                    (:receiver, 'orphan-receiver@example.org', 'Bartek', 'hash')
+            """),
+            {"payer": payer_id, "receiver": receiver_id},
+        )
+        connection.execute(
+            text("ALTER TABLE settlements DROP CONSTRAINT fk_settlements_payer_member")
+        )
+        connection.execute(
+            text(
+                "ALTER TABLE settlements DROP CONSTRAINT fk_settlements_receiver_member"
+            )
+        )
+        connection.execute(
+            text("""
+                INSERT INTO settlements (
+                    id, group_id, payer_user_id, receiver_user_id,
+                    amount_minor, settled_on, created_by_user_id
+                ) VALUES (
+                    :id, :group, :payer, :receiver, 80, DATE '2026-11-04', :payer
+                )
+            """),
+            {
+                "id": settlement_id,
+                "group": group_id,
+                "payer": payer_id,
+                "receiver": receiver_id,
+            },
+        )
+    with pytest.raises(Exception, match="without a participant"):
+        command.upgrade(config, "head")
+    assert _revision(migration_engine) == "d4b7e2a91c58"
+    with migration_engine.connect() as connection:
+        stored = connection.execute(
+            text("""
+                SELECT payer_user_id, receiver_user_id, amount_minor
+                FROM settlements WHERE id = :id
+            """),
+            {"id": settlement_id},
+        ).one()
+        assert tuple(stored) == (payer_id, receiver_id, 80)
+        assert (
+            connection.execute(
+                text("SELECT to_regclass('public.balance_entries')")
+            ).scalar_one()
+            is None
+        )
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom bez mapowania"
         )

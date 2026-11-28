@@ -17,30 +17,38 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 MAX_MINOR = 99_999_999_999
-EARLIEST_SETTLEMENT_ON = date(2000, 1, 1)
-SETTLEMENT_DATE_SPAN_DAYS = 366
-SETTLEMENT_AMOUNT_INVALID = "Kwota spłaty musi być dodatnią całkowitą liczbą groszy."
-SETTLEMENT_SAME_PERSON = "Płatnik i odbiorca muszą być różnymi osobami."
-SETTLEMENT_DATE_FORMAT = "Podaj datę spłaty jako RRRR-MM-DD."
-SETTLEMENT_DATE_RANGE = "Data spłaty musi być między 2000-01-01 a rokiem od dzisiaj."
+EARLIEST_ENTRY_ON = date(2000, 1, 1)
+ENTRY_DATE_SPAN_DAYS = 366
+ENTRY_AMOUNT_INVALID = "Kwota musi być dodatnią całkowitą liczbą groszy."
+ENTRY_SAME_PERSON = "Strony wpisu muszą być różnymi osobami."
+ENTRY_DATE_FORMAT = "Podaj datę jako RRRR-MM-DD."
+ENTRY_DATE_RANGE = "Data musi być między 2000-01-01 a rokiem od dzisiaj."
+ENTRY_KIND_INVALID = "Rodzaj wpisu to dług albo spłata."
 
 
-def settlement_amount(value: object) -> int:
+def entry_kind(value: object) -> str:
+    """Accept only the two stored kinds. Reject every other type."""
+    if value == "debt" or value == "settlement":
+        return value
+    raise PydanticCustomError("entry_kind", ENTRY_KIND_INVALID)
+
+
+def entry_amount(value: object) -> int:
     """Accept a positive grosze int. Reject bools, floats and other types."""
     if type(value) is int and 0 < value <= MAX_MINOR:
         return value
-    raise PydanticCustomError("settlement_amount", SETTLEMENT_AMOUNT_INVALID)
+    raise PydanticCustomError("entry_amount", ENTRY_AMOUNT_INVALID)
 
 
-def settlement_day_problem(value: date) -> str | None:
-    latest = date.today() + timedelta(days=SETTLEMENT_DATE_SPAN_DAYS)
-    if value < EARLIEST_SETTLEMENT_ON or value > latest:
-        return SETTLEMENT_DATE_RANGE
+def entry_day_problem(value: date) -> str | None:
+    latest = date.today() + timedelta(days=ENTRY_DATE_SPAN_DAYS)
+    if value < EARLIEST_ENTRY_ON or value > latest:
+        return ENTRY_DATE_RANGE
     return None
 
 
-def settlement_day(value: object) -> date:
-    """Accept a calendar day inside the supported settlement window."""
+def entry_day(value: object) -> date:
+    """Accept a calendar day inside the supported entry window."""
     parsed: date | None
     if isinstance(value, datetime):
         parsed = value.date()
@@ -54,10 +62,10 @@ def settlement_day(value: object) -> date:
     else:
         parsed = None
     if parsed is None:
-        raise PydanticCustomError("settlement_date", SETTLEMENT_DATE_FORMAT)
-    problem = settlement_day_problem(parsed)
+        raise PydanticCustomError("entry_date", ENTRY_DATE_FORMAT)
+    problem = entry_day_problem(parsed)
     if problem is not None:
-        raise PydanticCustomError("settlement_date_range", problem)
+        raise PydanticCustomError("entry_date_range", problem)
     return parsed
 
 
@@ -353,15 +361,16 @@ class GroupBalances(BaseModel):
     transfers: list[SuggestedTransfer]
 
 
-class SettlementCreate(BaseModel):
-    """A repayment inside the group from the URL. The group id is not a field."""
+class BalanceEntryCreate(BaseModel):
+    """A debt or repayment inside the group from the URL. The group id is not a field."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    payer_user_id: UUID
-    receiver_user_id: UUID
-    amount_minor: Annotated[int, BeforeValidator(settlement_amount)]
-    settled_on: Annotated[date, BeforeValidator(settlement_day)]
+    kind: Annotated[str, BeforeValidator(entry_kind)]
+    from_participant_id: UUID
+    to_participant_id: UUID
+    amount_minor: Annotated[int, BeforeValidator(entry_amount)]
+    settled_on: Annotated[date, BeforeValidator(entry_day)]
     note: str | None = Field(default=None, max_length=200)
 
     @field_validator("note")
@@ -377,25 +386,26 @@ class SettlementCreate(BaseModel):
 
     @model_validator(mode="after")
     def distinct_people(self) -> Self:
-        if self.payer_user_id == self.receiver_user_id:
-            raise PydanticCustomError("settlement_same_person", SETTLEMENT_SAME_PERSON)
+        if self.from_participant_id == self.to_participant_id:
+            raise PydanticCustomError("entry_same_person", ENTRY_SAME_PERSON)
         return self
 
 
-class SettlementMember(BaseModel):
-    user_id: UUID
+class BalanceEntryParty(BaseModel):
     participant_id: UUID
     display_name: str
+    user_id: UUID | None
     is_owner: bool
 
 
-class SettlementRead(BaseModel):
+class BalanceEntryRead(BaseModel):
     id: UUID
     group_id: UUID
-    payer_user_id: UUID
-    receiver_user_id: UUID
-    payer_display_name: str
-    receiver_display_name: str
+    kind: Literal["debt", "settlement"]
+    from_participant_id: UUID
+    to_participant_id: UUID
+    from_display_name: str
+    to_display_name: str
     amount_minor: int
     settled_on: date
     note: str | None
@@ -410,9 +420,9 @@ class SettlementRead(BaseModel):
         return str(value)
 
 
-class SettlementList(BaseModel):
+class BalanceEntryList(BaseModel):
     actor_user_id: UUID
     actor_is_owner: bool
     limit: int
-    members: list[SettlementMember]
-    settlements: list[SettlementRead]
+    participants: list[BalanceEntryParty]
+    entries: list[BalanceEntryRead]
