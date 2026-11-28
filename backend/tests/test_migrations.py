@@ -1027,7 +1027,10 @@ def test_balance_entry_migration_maps_accounts_and_refuses_unmappable_rows(
                 """)
             ).scalars()
         )
-        assert constraint_names == {
+        # PostgreSQL 18 also stores NOT NULL as constraints. Those extra
+        # names are not part of this migration, so the check requires the
+        # named objects and allows the engine's own not-null entries.
+        assert {
             "pk_balance_entries",
             "ck_balance_entries_amount_positive",
             "ck_balance_entries_kind",
@@ -1039,7 +1042,7 @@ def test_balance_entry_migration_maps_accounts_and_refuses_unmappable_rows(
             "fk_balance_entries_to_participant",
             "fk_balance_entries_creator",
             "fk_balance_entries_canceler",
-        }
+        } <= constraint_names
         index_names = set(
             connection.execute(
                 text("""

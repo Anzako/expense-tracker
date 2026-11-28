@@ -17,7 +17,7 @@ Migracja `e6a1c9d84f20` zmienia nazwę `settlements` na `balance_entries`, dopis
 Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4.
 
 - `uv run ruff check .` i `uv run ruff format --check .`: przeszły (62 pliki).
-- `uv run pytest -q`: **307 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `e6a1c9d84f20` w górę i w dół, nazwy constraintów i indeksów `balance_entries`, uczestnika z innej grupy oraz sumę sald równą zero po wydatku trzech osób i po długu.
+- `uv run pytest -q`: **307 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `e6a1c9d84f20` w górę i w dół, obecność nazw constraintów i indeksów `balance_entries` (PostgreSQL 18 może dodać własne `NOT NULL`), uczestnika z innej grupy oraz sumę sald równą zero po wydatku trzech osób i po długu.
 - Frontend: `npm test` **51 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły. Test etykiet sprawdza „Anulowany” przy długu i „Anulowana” przy spłacie.
 
 W przeglądarce, na jednorazowej bazie tej weryfikacji (nie baza właściciela), przy szerokości 390 px formularz pokazał „Dług” i „Spłatę” oraz osoby Antek i Gabi, w tym osobę bez konta. Dług 10,00 zł od Gabi do Antka dał +10,00 zł i −10,00 zł. Spłata 15,00 zł została odrzucona komunikatem o 10,00 zł, widocznym nad przyciskiem, a salda zostały. Anulowanie wróciło do zera. Pola były w jednej kolumnie, bez poziomego przewijania. Telefonu właściciela nie używano.
