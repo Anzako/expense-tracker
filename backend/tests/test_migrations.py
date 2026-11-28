@@ -1019,6 +1019,41 @@ def test_balance_entry_migration_maps_accounts_and_refuses_unmappable_rows(
             """)
         ).scalar_one()
         assert "debt" in kind_check and "settlement" in kind_check
+        constraint_names = set(
+            connection.execute(
+                text("""
+                    SELECT conname FROM pg_constraint
+                    WHERE conrelid = 'public.balance_entries'::regclass
+                """)
+            ).scalars()
+        )
+        assert constraint_names == {
+            "pk_balance_entries",
+            "ck_balance_entries_amount_positive",
+            "ck_balance_entries_kind",
+            "ck_balance_entries_distinct_parties",
+            "ck_balance_entries_note",
+            "ck_balance_entries_cancel_state",
+            "fk_balance_entries_group",
+            "fk_balance_entries_from_participant",
+            "fk_balance_entries_to_participant",
+            "fk_balance_entries_creator",
+            "fk_balance_entries_canceler",
+        }
+        index_names = set(
+            connection.execute(
+                text("""
+                    SELECT indexname FROM pg_indexes
+                    WHERE schemaname = 'public' AND tablename = 'balance_entries'
+                """)
+            ).scalars()
+        )
+        assert index_names == {
+            "pk_balance_entries",
+            "ix_balance_entries_group_created",
+            "ix_balance_entries_from_participant",
+            "ix_balance_entries_to_participant",
+        }
 
     command.downgrade(config, "d4b7e2a91c58")
     with migration_engine.connect() as connection:

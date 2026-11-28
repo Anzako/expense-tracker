@@ -7,6 +7,7 @@ import {
   SAME_PERSON_MESSAGE,
   SETTLEMENT_PERMISSION_MESSAGE,
   beginSubmit,
+  canceledMark,
   defaultEntryParties,
   endSubmit,
   entryAmountProblem,
@@ -92,6 +93,8 @@ test("a debt ignores the proposed transfer cap and a settlement does not", () =>
 test("labels name a debt and a settlement without a category", () => {
   assert.equal(entryKindLabel("debt"), "Dług");
   assert.equal(entryKindLabel("settlement"), "Spłata");
+  assert.equal(canceledMark("debt"), "Anulowany");
+  assert.equal(canceledMark("settlement"), "Anulowana");
   assert.deepEqual(partyLabels("debt"), {
     from: "Kto jest winien",
     to: "Komu",

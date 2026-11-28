@@ -126,6 +126,10 @@ def _balances(client: TestClient, root: str) -> dict[str, str]:
     }
 
 
+def _balance_sum(client: TestClient, root: str) -> int:
+    return sum(int(amount) for amount in _balances(client, root).values())
+
+
 def _pay(
     client: TestClient, root: str, payer: str, receiver: str, amount: int, **extra
 ):
@@ -520,6 +524,64 @@ def test_odd_grosz_settlement_uses_exact_minor_units(
         assert paid.json()["amount_minor"] == "51"
         assert _balances(client, home.root)[home.ala.participant_id] == "0"
         assert _balances(client, home.root)[home.bartek.participant_id] == "0"
+
+
+def test_participant_from_another_group_is_not_saved(
+    client: TestClient, engine: Engine
+) -> None:
+    with open_household(engine, client) as home:
+        other = client.post("/api/groups", json={"name": "Wyjazd"}).json()
+        foreign = client.post(
+            f"/api/groups/{other['id']}/participants",
+            json={"display_name": "Hania"},
+        )
+        assert foreign.status_code == 201, foreign.text
+        foreign_id = foreign.json()["id"]
+        before = _balances(client, home.root)
+        listed = client.get(f"{home.root}/balance-entries")
+        assert listed.status_code == 200, listed.text
+        before_ids = [row["id"] for row in listed.json()["entries"]]
+        rejected = _pay(
+            client,
+            home.root,
+            foreign_id,
+            home.bartek.participant_id,
+            10,
+            kind="debt",
+        )
+        assert rejected.status_code == 422, rejected.text
+        assert "aktywnymi osobami" in rejected.json()["detail"]
+        assert _balances(client, home.root) == before
+        after = client.get(f"{home.root}/balance-entries")
+        assert [row["id"] for row in after.json()["entries"]] == before_ids
+
+
+def test_balances_sum_to_zero_after_three_people_and_a_debt(
+    client: TestClient, engine: Engine
+) -> None:
+    with open_household(engine, client) as home:
+        _expense(
+            client,
+            home.root,
+            home.bartek.participant_id,
+            [
+                home.ala.participant_id,
+                home.bartek.participant_id,
+                home.ola.participant_id,
+            ],
+            100,
+        )
+        assert _balance_sum(client, home.root) == 0
+        debt = _pay(
+            home.ala.client,
+            home.root,
+            home.ala.participant_id,
+            home.ola.participant_id,
+            20,
+            kind="debt",
+        )
+        assert debt.status_code == 201, debt.text
+        assert _balance_sum(client, home.root) == 0
 
 
 def _guest(owner: TestClient, root: str, name: str) -> str:

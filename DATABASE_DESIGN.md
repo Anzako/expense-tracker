@@ -8,7 +8,7 @@ Data: 2026-10-28. Status: propozycja techniczna do implementacji etapami, oparta
 2. **Autor nie jest płatnikiem ani odbiorcą produktu.** Przechowujemy te relacje osobno.
 3. **Skład grupy nie jest składem starego wydatku.** Wydatek ma utrwaloną listę uczestników.
 4. **Odczyt OCR nie jest zatwierdzonym wydatkiem.** Niepełne dane robocze mogą być przechowywane, ale nie wpływają na salda.
-5. **Podział produktu nie jest saldem.** Zapamiętujemy sposób podziału i jego wynik w groszach. Salda wyliczamy z zatwierdzonych danych i spłat.
+5. **Podział produktu nie jest saldem.** Zapamiętujemy sposób podziału i jego wynik w groszach. Salda wyliczamy z zatwierdzonych wydatków, długów i spłat.
 6. **Baza nie przechowuje samego zdjęcia.** Zawiera klucz prywatnego pliku i metadane. Początkowo plik jest na dysku, później może być w magazynie chmurowym.
 
 ## 2. Diagram głównych relacji
@@ -41,8 +41,9 @@ erDiagram
     EXPENSES ||--o{ EXPENSE_DISCOUNTS : ma_rabat_ogolny
     EXPENSE_DISCOUNTS ||--o{ DISCOUNT_SHARES : rozdziela_rabat
     EXPENSE_PARTICIPANTS ||--o{ DISCOUNT_SHARES : korzysta
-    GROUPS ||--o{ SETTLEMENTS : rejestruje_splaty
-    USERS ||--o{ SETTLEMENTS : placi_sprawdza_anuluje
+    GROUPS ||--o{ BALANCE_ENTRIES : rejestruje_dlugi_i_splaty
+    GROUP_PARTICIPANTS ||--o{ BALANCE_ENTRIES : jest_strona_od
+    GROUP_PARTICIPANTS ||--o{ BALANCE_ENTRIES : jest_strona_do
     EXPENSES ||--o{ EXPENSE_REVISIONS : ma_historie
 ```
 

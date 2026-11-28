@@ -12,6 +12,7 @@ import {
   beginSubmit,
   defaultEntryParties,
   endSubmit,
+  canceledMark,
   entryAmountProblem,
   entryKindLabel,
   entryPartyError,
@@ -481,7 +482,7 @@ export default function BalancesPanel({ groupId }: { groupId: string }) {
                     <small>
                       {formatSettlementDate(row.settled_on)}
                       {row.note ? ` · ${row.note}` : ""}
-                      {row.canceled_at ? " · Anulowana" : ""}
+                      {row.canceled_at ? ` · ${canceledMark(row.kind)}` : ""}
                     </small>
                   </span>
                   <span className="transfer-actions">

@@ -17,22 +17,24 @@ Migracja `e6a1c9d84f20` zmienia nazwę `settlements` na `balance_entries`, dopis
 Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4.
 
 - `uv run ruff check .` i `uv run ruff format --check .`: przeszły (62 pliki).
-- `uv run pytest -q`: **305 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `e6a1c9d84f20` w górę i w dół, mapowanie istniejącej spłaty oraz odmowę cofnięcia przy długu i przy stronie bez konta.
-- Frontend: `npm test` **51 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły.
+- `uv run pytest -q`: **307 passed, 1 skipped**. Pominięty test to płatny `live_anthropic`. Płatnego wywołania nie było. Przebieg obejmował testy PostgreSQL, w tym migrację `e6a1c9d84f20` w górę i w dół, nazwy constraintów i indeksów `balance_entries`, uczestnika z innej grupy oraz sumę sald równą zero po wydatku trzech osób i po długu.
+- Frontend: `npm test` **51 passed, 0 failed**, `npm run lint`, `npm run format:check` i `npm run build` przeszły. Test etykiet sprawdza „Anulowany” przy długu i „Anulowana” przy spłacie.
 
 W przeglądarce, na jednorazowej bazie tej weryfikacji (nie baza właściciela), przy szerokości 390 px formularz pokazał „Dług” i „Spłatę” oraz osoby Antek i Gabi, w tym osobę bez konta. Dług 10,00 zł od Gabi do Antka dał +10,00 zł i −10,00 zł. Spłata 15,00 zł została odrzucona komunikatem o 10,00 zł, widocznym nad przyciskiem, a salda zostały. Anulowanie wróciło do zera. Pola były w jednej kolumnie, bez poziomego przewijania. Telefonu właściciela nie używano.
 
-## Spłaty w zakładce „Rozliczenia” (2026-11-27)
+## Spłaty w zakładce „Rozliczenia” (2026-11-27, zastąpione 2026-11-28)
 
-Członek grupy może zapisać spłatę: kto oddał pieniądze, komu, ile groszy, jakiego dnia i z opcjonalną notatką. Nieanulowana spłata zwiększa saldo uczestnika powiązanego z kontem płatnika i zmniejsza saldo uczestnika powiązanego z odbiorcą. Proponowane przelewy liczą się od tych sald. Anulowanie zostawia wiersz i przywraca saldo.
+**Zastąpione przez sekcję „Długi i spłaty w jednej tabeli” z 2026-11-28.** Ten akapit nie opisuje bieżącego zachowania. Tego dnia stronami spłaty były konta, osoba bez konta nie mogła być płatnikiem ani odbiorcą, a formularz nazywał się „Dodaj spłatę”. Od 2026-11-28 stronami są uczestnicy (także bez konta), a formularz wybiera „Dług” albo „Spłatę”.
 
-- Kwota jest całkowitą liczbą groszy. Serwis odrzuca kwotę większą niż bieżąca propozycja przelewu od płatnika do odbiorcy, w tym spłatę między osobami, których ta lista nie łączy.
-- Zapisać i anulować może płatnik, odbiorca albo właściciel grupy. Inny członek dostaje 403. Osoba spoza grupy dostaje 404. Identyfikator grupy z adresu jest sprawdzany przez członkostwo sesji.
-- W interfejsie przy propozycji jest „Oznacz jako spłacone” (cała kwota, po potwierdzeniu). Formularz „Dodaj spłatę” przyjmuje złote jako tekst i zamienia je na grosze bez arytmetyki float. Lista pokazuje ostatnie spłaty i anulowanie, gdy serwer na to pozwala.
-- Stronami spłaty są konta w grupie. Osoba bez konta zostaje w saldzie, ale nie jest płatnikiem ani odbiorcą spłaty.
-- Nie ma edycji spłaty ani klucza chroniącego przed podwójnym wysłaniem tego samego żądania. Korekta to anulowanie i nowy zapis.
+Członek grupy mógł wtedy zapisać spłatę: kto oddał pieniądze, komu, ile groszy, jakiego dnia i z opcjonalną notatką. Nieanulowana spłata zwiększała saldo uczestnika powiązanego z kontem płatnika i zmniejszała saldo uczestnika powiązanego z odbiorcą. Proponowane przelewy liczyły się od tych sald. Anulowanie zostawiało wiersz i przywracało saldo.
 
-Po recenzji PR formularz zaczyna od pierwszej propozycji przelewu. Ta sama osoba jako płatnik i odbiorca dostaje komunikat, że to muszą być różne osoby. Zła kwota spłaty (zero, ujemna, ułamek, wartość logiczna) i data spoza zakresu 2000-01-01 do roku od dzisiaj wracają po polsku. Lista pokazuje najwyżej 50 najnowszych spłat; `limit` może być od 1 do 100. Drugie wysłanie formularza w tej samej chwili nie idzie drugi raz do serwera. Klucza idempotencji nie dodano, bo wymagałby nowej kolumny. Gdy salda nie sumują się do zera, odpowiedź ma polski komunikat i status 500, a log zawiera identyfikator grupy bez kwot i nazw. Limit kwoty wobec bieżącej propozycji przelewu zostaje bez zmian.
+- Kwota była całkowitą liczbą groszy. Serwis odrzucał kwotę większą niż bieżąca propozycja przelewu od płatnika do odbiorcy, w tym spłatę między osobami, których ta lista nie łączy. Ten limit kwoty spłaty obowiązuje nadal.
+- Zapisać i anulować mógł płatnik, odbiorca albo właściciel grupy. Inny członek dostawał 403. Osoba spoza grupy dostawała 404. Identyfikator grupy z adresu był sprawdzany przez członkostwo sesji.
+- W interfejsie przy propozycji było „Oznacz jako spłacone” (cała kwota, po potwierdzeniu). Formularz nazywał się „Dodaj spłatę”, przyjmował złote jako tekst i zamieniał je na grosze bez arytmetyki float. Lista pokazywała ostatnie spłaty i anulowanie, gdy serwer na to pozwalał.
+- Stronami spłaty były konta w grupie. Osoba bez konta zostawała w saldzie, ale nie była płatnikiem ani odbiorcą spłaty. To zdanie zostało zastąpione 2026-11-28.
+- Nie było edycji spłaty ani klucza chroniącego przed podwójnym wysłaniem tego samego żądania. Korekta to anulowanie i nowy zapis. To nadal obowiązuje.
+
+Po recenzji tamtego PR formularz zaczynał od pierwszej propozycji przelewu, a ta sama osoba po obu stronach dostawała komunikat, że to muszą być różne osoby. Zła kwota (zero, ujemna, ułamek, wartość logiczna) i data spoza zakresu 2000-01-01 do roku od dzisiaj wracały po polsku; ten komunikat zostaje. Lista miała najwyżej 50 wierszy, a `limit` od 1 do 100; drugie wysłanie w tej samej chwili nie szło drugi raz do serwera. Klucza idempotencji nie dodano. Gdy salda nie sumują się do zera, odpowiedź ma polski komunikat i status 500, a log zawiera identyfikator grupy bez kwot i nazw. Limit kwoty spłaty wobec bieżącej propozycji przelewu zostaje bez zmian.
 
 Weryfikacja na jednorazowym PostgreSQL 16 (pakiet Ubuntu, nie baza właściciela), Python 3.13.18 (`uv sync --locked`). Node.js 22.23.4 zamiast 24 z README.
 
@@ -193,6 +195,7 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-28: poprawki po recenzji PR #20. Sekcja spłat z 27.11 jest oznaczona jako zastąpiona. Diagram bazy łączy `BALANCE_ENTRIES` z uczestnikami. Anulowany dług czyta się „Anulowany”. Pytest z PostgreSQL 16: 307 passed, 1 skipped (płatny test). Ruff przeszedł (62 pliki). Frontend: 51 testów, lint, format i build. Logiki, migracji i uprawnień nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-28: długi i spłaty w `balance_entries`. Migracja `e6a1c9d84f20` przenosi strony z kont na uczestników. Pytest z PostgreSQL 16: 305 passed, 1 skipped (płatny test). Ruff przeszedł (62 pliki). Frontend na Node.js 22.23.4: 51 testów, lint, format i build. W przeglądarce przy 390 px dług, odrzucona nadpłata i anulowanie zadziałały na jednorazowej bazie. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Limitu kwoty spłaty wobec propozycji przelewu nie zmieniano.
 - 2026-11-28: połączono `main` (`a96076b`, PR #18) z gałęzią spłat. Zostają i obowiązek czytania issue #17, i opis spłat. Limitu kwoty wobec propozycji przelewu nie zmieniano. Po połączeniu ruff przeszedł (61 plików), a pytest dał 301 passed, 1 skipped (płatny test). Kodu spłat nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-27: w `AGENTS.md`, `.README.md` i w „Zasadach pracy” dopisano obowiązek czytania issue #17 oraz sprawdzenia otwartych issues i PR przed pracą. Kodu, testów i bazy nie ruszano.

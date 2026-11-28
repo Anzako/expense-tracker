@@ -46,6 +46,11 @@ export function entryKindLabel(kind: EntryKind): "Dług" | "Spłata" {
   return kind === "debt" ? "Dług" : "Spłata";
 }
 
+/** A canceled debt is masculine; a canceled repayment stays feminine. */
+export function canceledMark(kind: EntryKind): "Anulowany" | "Anulowana" {
+  return kind === "debt" ? "Anulowany" : "Anulowana";
+}
+
 export function partyLabels(kind: EntryKind): { from: string; to: string } {
   if (kind === "debt") return { from: "Kto jest winien", to: "Komu" };
   return { from: "Płatnik", to: "Odbiorca" };
