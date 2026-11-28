@@ -25,8 +25,8 @@ import type {
   SplitMode,
 } from "./api";
 import {
+  GroupMenu,
   GroupSettings,
-  GroupSwitcher,
   NewGroupDialog,
   useGroupSwipe,
 } from "./GroupControls";
@@ -1471,14 +1471,22 @@ export default function App() {
           <span className="avatar">TY</span>
           <div>
             <strong>Twoja przestrzeń</strong>
-            <span>Sieć lokalna</span>
           </div>
         </div>
       </aside>
       <main {...swipeHandlers}>
         <header className="topbar">
           <div className="breadcrumb">
-            {group?.name ?? "Grupa"} <Icon name="arrow" size={13} />
+            <GroupMenu
+              groups={groups}
+              group={group}
+              onSelect={selectGroup}
+              onCreate={() => setShowNewGroup(true)}
+              onOpenSettings={() => {
+                if (group) setPage("settings");
+              }}
+            />
+            <Icon name="arrow" size={13} />
             <strong>
               {page === "overview"
                 ? "Przegląd"
@@ -1491,20 +1499,8 @@ export default function App() {
                       : "Ustawienia"}
             </strong>
           </div>
-          <span className="demo-pill">
-            <span /> SIEĆ LOKALNA
-          </span>
         </header>
         <div className="page-content">
-          <GroupSwitcher
-            groups={groups}
-            group={group}
-            onSelect={selectGroup}
-            onCreate={() => setShowNewGroup(true)}
-            onOpenSettings={() => {
-              if (group) setPage("settings");
-            }}
-          />
           <div className="page-heading">
             <div>
               <span className="eyebrow">

@@ -1,10 +1,24 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent, PointerEvent, ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type {
+  FocusEvent,
+  FormEvent,
+  KeyboardEvent,
+  PointerEvent,
+  ReactNode,
+} from "react";
 import type { Group } from "./api";
+import {
+  GROUP_MENU_LABELS,
+  buildGroupMenuItems,
+  focusAfterDismiss,
+  groupMenuButtonLabel,
+  groupMenuOnKey,
+  initialGroupMenuIndex,
+  type GroupMenuEffect,
+} from "./groupMenu";
 import {
   GROUP_KINDS,
   GROUP_KIND_LABELS,
-  groupIndexAfterSwipe,
   groupKindIcon,
   groupKindLabel,
   isGroupKind,
@@ -22,7 +36,7 @@ export type GroupDraft = {
   receipt_item_categories_enabled?: boolean;
 };
 
-function GroupIcon({ name }: { name: string }) {
+function GroupIcon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
     home: (
       <>
@@ -49,14 +63,14 @@ function GroupIcon({ name }: { name: string }) {
         <circle cx="18" cy="12" r="1.2" />
       </>
     ),
-    left: <path d="m15 5-7 7 7 7" />,
-    right: <path d="m9 5 7 7-7 7" />,
+    down: <path d="m6 9 6 6 6-6" />,
+    check: <path d="m5 12 5 5L20 7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />,
   };
   return (
     <svg
-      width="20"
-      height="20"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -145,7 +159,28 @@ export function useGroupSwipe(onSwipe: (direction: SwipeDirection) => void) {
   return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel };
 }
 
-export function GroupSwitcher({
+const MENU_KEYS = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "Escape",
+  "Enter",
+  " ",
+]);
+
+function outsideHitsFocusable(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+    ) !== null
+  );
+}
+
+export function GroupMenu({
   groups,
   group,
   onSelect,
@@ -158,111 +193,234 @@ export function GroupSwitcher({
   onCreate: () => void;
   onOpenSettings: () => void;
 }) {
-  const index = group ? groups.findIndex((item) => item.id === group.id) : -1;
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const menuId = useId();
+  const items = useMemo(
+    () =>
+      buildGroupMenuItems(
+        groups.map((item) => item.id),
+        group != null,
+      ),
+    [groups, group],
+  );
+  const groupId = group?.id ?? null;
 
-  function move(direction: SwipeDirection) {
-    const nextIndex = groupIndexAfterSwipe(groups.length, index, direction);
-    if (nextIndex === index) return;
-    const next = groups[nextIndex];
-    if (!next) return;
-    onSelect(next);
-    document.getElementById(`group-tab-${next.id}`)?.focus();
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      return;
-    if (
-      event.target instanceof Element &&
-      event.target.closest("input, textarea, select")
-    ) {
-      return;
-    }
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      move("next");
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      move("previous");
+  function closeMenu(
+    reason: "escape" | "outside" | "activate",
+    focusableOutside = false,
+  ) {
+    setOpen(false);
+    if (focusAfterDismiss(reason, focusableOutside) === "button") {
+      buttonRef.current?.focus();
     }
   }
 
-  const atStart = index <= 0;
-  const atEnd = index < 0 || index >= groups.length - 1;
+  function openMenu() {
+    setActiveIndex(initialGroupMenuIndex(items, groupId));
+    setOpen(true);
+  }
+
+  function applyEffect(effect: GroupMenuEffect) {
+    if (effect.type === "none") return;
+    if (effect.type === "select") {
+      const next = groups.find((item) => item.id === effect.id);
+      if (next) onSelect(next);
+    } else if (effect.type === "create") {
+      onCreate();
+    } else if (effect.type === "settings") {
+      onOpenSettings();
+    }
+    closeMenu(effect.type === "close" ? "escape" : "activate");
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const item = items[activeIndex];
+    const enabled = item != null && (item.type !== "settings" || item.enabled);
+    if (!enabled) setActiveIndex(initialGroupMenuIndex(items, groupId));
+  }, [open, items, activeIndex, groupId]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[activeIndex]?.focus();
+  }, [open, activeIndex]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: globalThis.PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node) || rootRef.current?.contains(target)) {
+        return;
+      }
+      closeMenu("outside", outsideHitsFocusable(target));
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  function onButtonKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      openMenu();
+    }
+  }
+
+  function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!MENU_KEYS.has(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const result = groupMenuOnKey(items, activeIndex, event.key);
+    if (result.index !== activeIndex) setActiveIndex(result.index);
+    applyEffect(result.effect);
+  }
+
+  function onWidgetBlur(event: FocusEvent<HTMLDivElement>) {
+    if (!open) return;
+    const next = event.relatedTarget;
+    // Programmatic focus can report a null target. Pointer and Escape still close.
+    if (!(next instanceof Node)) return;
+    if (event.currentTarget.contains(next)) return;
+    setOpen(false);
+  }
+
+  const buttonLabel = groupMenuButtonLabel(
+    group?.name ?? null,
+    group ? groupKindLabel(group.kind) : null,
+  );
+
+  function onWidgetKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!open || event.key !== "Escape") return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu("escape");
+  }
 
   return (
-    <section
-      className="group-switcher"
-      aria-label="Wybór grupy"
-      onKeyDown={onKeyDown}
+    <div
+      className="group-menu"
+      ref={rootRef}
+      onBlur={onWidgetBlur}
+      onKeyDown={onWidgetKeyDown}
     >
-      <div className="group-switcher-row">
-        <button
-          type="button"
-          className="group-arrow"
-          aria-label="Poprzednia grupa"
-          disabled={atStart}
-          onClick={() => move("previous")}
-        >
-          <GroupIcon name="left" />
-        </button>
-        <div className="group-current">
-          <span className="group-kind-icon" aria-hidden="true">
-            <GroupIcon name={group ? groupKindIcon(group.kind) : "dots"} />
-          </span>
-          <span className="group-current-text">
-            <strong>{group?.name ?? "Brak grupy"}</strong>
-            <span className="group-kind">
-              {group ? groupKindLabel(group.kind) : "Dodaj pierwszą grupę"}
-            </span>
-          </span>
-        </div>
-        <button
-          type="button"
-          className="group-arrow"
-          aria-label="Następna grupa"
-          disabled={atEnd}
-          onClick={() => move("next")}
-        >
-          <GroupIcon name="right" />
-        </button>
-      </div>
-      <div
-        className="group-dots"
-        role="tablist"
-        aria-label="Pozycja na liście grup"
+      <button
+        ref={buttonRef}
+        type="button"
+        className="group-menu-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        aria-label={buttonLabel}
+        title={group?.name ?? GROUP_MENU_LABELS.empty}
+        onClick={() => (open ? closeMenu("activate") : openMenu())}
+        onKeyDown={onButtonKeyDown}
       >
-        {groups.map((item, dotIndex) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`group-tab-${item.id}`}
-            aria-selected={item.id === group?.id}
-            aria-label={`${dotIndex + 1}. ${item.name}, ${groupKindLabel(item.kind)}`}
-            onClick={() => onSelect(item)}
+        <span className="group-menu-icon" aria-hidden="true">
+          <GroupIcon
+            name={group ? groupKindIcon(group.kind) : "dots"}
+            size={18}
           />
-        ))}
-      </div>
+        </span>
+        <span className="group-menu-name">
+          {group?.name ?? GROUP_MENU_LABELS.empty}
+        </span>
+        <span className="group-menu-caret" aria-hidden="true">
+          <GroupIcon name="down" size={16} />
+        </span>
+      </button>
       <p className="sr-only" aria-live="polite">
         {group
-          ? `${group.name}, ${groupKindLabel(group.kind)}. ${index + 1} z ${groups.length}.`
+          ? `${group.name}, ${groupKindLabel(group.kind)}`
           : "Brak wybranej grupy."}
       </p>
-      <div className="group-switcher-actions">
-        <button type="button" className="secondary" onClick={onCreate}>
-          Nowa grupa
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          onClick={onOpenSettings}
-          disabled={group == null}
-        >
-          Ustawienia grupy
-        </button>
-      </div>
-    </section>
+      {open && (
+        <div className="group-menu-panel" data-no-swipe>
+          {groups.length === 0 && (
+            <p className="group-menu-empty">{GROUP_MENU_LABELS.emptyList}</p>
+          )}
+          <div
+            id={menuId}
+            role="menu"
+            aria-label={GROUP_MENU_LABELS.list}
+            onKeyDown={onMenuKeyDown}
+          >
+            {items.map((item, index) => {
+              if (item.type !== "group") return null;
+              const entry = groups.find(
+                (candidate) => candidate.id === item.id,
+              );
+              if (!entry) return null;
+              const current = entry.id === groupId;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="menuitemradio"
+                  className="group-menu-item"
+                  aria-checked={current}
+                  tabIndex={index === activeIndex ? 0 : -1}
+                  ref={(node) => {
+                    itemRefs.current[index] = node;
+                  }}
+                  onClick={() => applyEffect({ type: "select", id: entry.id })}
+                >
+                  <span className="group-menu-icon" aria-hidden="true">
+                    <GroupIcon name={groupKindIcon(entry.kind)} size={18} />
+                  </span>
+                  <span className="group-menu-item-text">
+                    <strong>{entry.name}</strong>
+                    <span>{groupKindLabel(entry.kind)}</span>
+                  </span>
+                  {current && (
+                    <span className="group-menu-check" aria-hidden="true">
+                      <GroupIcon name="check" size={16} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {groups.length > 0 && (
+              <div className="group-menu-separator" role="separator" />
+            )}
+            {items.map((item, index) => {
+              if (item.type === "group") return null;
+              const disabled = item.type === "settings" && !item.enabled;
+              const label =
+                item.type === "create"
+                  ? GROUP_MENU_LABELS.create
+                  : GROUP_MENU_LABELS.settings;
+              return (
+                <button
+                  key={item.type}
+                  type="button"
+                  role="menuitem"
+                  className="group-menu-item group-menu-action"
+                  disabled={disabled}
+                  tabIndex={index === activeIndex ? 0 : -1}
+                  ref={(node) => {
+                    itemRefs.current[index] = node;
+                  }}
+                  onClick={() => {
+                    if (item.type === "create") applyEffect({ type: "create" });
+                    else if (!disabled) applyEffect({ type: "settings" });
+                  }}
+                >
+                  <span className="group-menu-item-text">
+                    <strong>{label}</strong>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
