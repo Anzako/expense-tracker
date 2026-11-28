@@ -117,6 +117,12 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 - Lokalny słownik proponuje m.in. „Zakupy spożywcze” i „Higiena i kosmetyki”. Gdy słownik nie rozpozna produktu, użytkownik wybiera kategorię ręcznie. Słownik nie zapamiętuje poprawek.
 - Użytkownik potwierdza edytowalne pozycje. Formularz pokazuje różnicę w groszach i pozwala zapisać cały paragon w jednej kategorii. Raport grupuje kwoty według kategorii pozycji, a lista nadal pokazuje jeden wydatek. Gdy suma pozycji różni się od kwoty wydatku, wykres rozdziela tę kwotę między kategorie metodą największej reszty, proporcjonalnie do sum pozycji. Suma wycinków równa się kwocie wydatku. Równy podział i salda korzystają z pełnej kwoty wydatku.
 
+### Przeglądanie wydatków
+
+- Domyślnie widać bieżący miesiąc. Skróty „Ten miesiąc”, „Ten rok” i „Wszystkie” oraz listy roku i miesiąca pozwalają zmienić okres bez wpisywania daty.
+- Wyszukiwanie po fragmencie tytułu lub nazwy płatnika obejmuje cały wybrany okres. Lista roku i całej historii jest stronicowana.
+- Suma, liczba wydatków, płatności zalogowanej osoby i wykres kategorii obejmują cały wybrany okres. Budżet miesięczny pojawia się przy widoku jednego miesiąca. Rozliczenia zawsze obejmują całą historię grupy.
+
 ## 9. Rabaty i zgodność sum
 
 - Rabat przypisany do konkretnego produktu zmniejsza koszt ponoszony przez osoby, którym przypisano ten produkt.

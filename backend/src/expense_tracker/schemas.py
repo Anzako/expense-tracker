@@ -305,6 +305,21 @@ class ExpenseRead(BaseModel):
     updated_at: datetime
 
 
+class ExpensePeriodSummary(BaseModel):
+    count: int
+    total_minor: int
+    paid_by_me_minor: int
+    category_totals: dict[str, int]
+
+    @field_serializer("total_minor", "paid_by_me_minor", return_type=str)
+    def serialize_minor(self, value: int) -> str:
+        return str(value)
+
+    @field_serializer("category_totals", return_type=dict[str, str])
+    def serialize_category_totals(self, value: dict[str, int]) -> dict[str, str]:
+        return {name: str(amount) for name, amount in value.items()}
+
+
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     email: EmailStr = Field(max_length=254)

@@ -20,6 +20,7 @@ from expense_tracker.balances import get_group_balances
 from expense_tracker.dependencies import commit_session, get_session
 from expense_tracker.errors import (
     Conflict,
+    ConflictingExpensePeriods,
     Forbidden,
     InvalidData,
     NotFound,
@@ -44,6 +45,7 @@ from expense_tracker.schemas import (
     BalanceEntryCreate,
     BalanceEntryList,
     BalanceEntryRead,
+    ExpensePeriodSummary,
     ExpenseRead,
     ExpenseUpdate,
     ExpenseWithReceipt,
@@ -62,11 +64,12 @@ from expense_tracker.services import (
     create_expense,
     create_group,
     get_expense,
-    list_expenses,
+    list_expense_page,
     list_groups,
     list_participants,
     rename_participant,
     retire_participant,
+    summarize_expenses,
     update_expense,
     update_group,
     void_expense,
@@ -98,6 +101,8 @@ def _call[T](action: Callable[[], T]) -> T:
         raise HTTPException(status_code=403, detail=exc.message) from exc
     except Conflict as exc:
         raise HTTPException(status_code=409, detail=exc.message) from exc
+    except ConflictingExpensePeriods as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
     except InvalidData as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
     except UnbalancedBalances as exc:
@@ -289,11 +294,41 @@ def post_cancel_balance_entry(
 @router.get("/groups/{group_id}/expenses", response_model=list[ExpenseRead])
 def get_expenses(
     group_id: UUID,
-    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    response: Response,
+    month: str | None = Query(default=None, pattern=r"^[0-9]{4}-[0-9]{2}$"),
+    year: str | None = Query(default=None, pattern=r"^[0-9]{4}$"),
+    q: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=2**63 - 1),
     session: Session = session_dependency,
     access: AccessContext = access_dependency,
 ) -> list[ExpenseRead]:
-    return _call(lambda: list_expenses(session, group_id, access, month))
+    page = _call(
+        lambda: list_expense_page(
+            session,
+            group_id,
+            access,
+            month=month,
+            year=year,
+            query=q,
+            limit=limit,
+            offset=offset,
+        )
+    )
+    response.headers["X-Total-Count"] = str(page.total_count)
+    response.headers["X-Total-Minor"] = str(page.total_minor)
+    return page.expenses
+
+
+@router.get("/groups/{group_id}/expenses/summary", response_model=ExpensePeriodSummary)
+def get_expense_summary(
+    group_id: UUID,
+    month: str | None = Query(default=None, pattern=r"^[0-9]{4}-[0-9]{2}$"),
+    year: str | None = Query(default=None, pattern=r"^[0-9]{4}$"),
+    session: Session = session_dependency,
+    access: AccessContext = access_dependency,
+) -> ExpensePeriodSummary:
+    return _call(lambda: summarize_expenses(session, group_id, access, month, year))
 
 
 @router.post(

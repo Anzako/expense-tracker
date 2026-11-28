@@ -7,6 +7,7 @@ import {
   createGroup,
   createParticipant,
   voidExpense,
+  getExpenseSummary,
   listExpenses,
   listGroups,
   listParticipants,
@@ -17,6 +18,7 @@ import {
 } from "./api";
 import type {
   ExpenseInput,
+  ExpensePage,
   ExpenseParticipant,
   Group,
   ItemAssignment,
@@ -42,7 +44,6 @@ import type { ItemDraft } from "./ReceiptItems";
 import { expenseCategoryAmounts } from "./expenseCategories";
 import {
   SELECTED_GROUP_STORAGE_KEY,
-  budgetRemainingMinor,
   budgetSpentPercent,
   groupIndexAfterSwipe,
   groupKindLabel,
@@ -58,6 +59,15 @@ import {
   normaliseParticipantName,
   participantNameKey,
 } from "./names";
+import {
+  currentMonth,
+  MONTH_NAMES,
+  monthPeriod,
+  periodParams,
+  periodPresentation,
+  periodYears,
+} from "./period";
+import type { ExpensePeriod } from "./period";
 
 const categories = [
   { name: "Zakupy spożywcze", color: "#236c56", icon: "bag" },
@@ -67,6 +77,7 @@ const categories = [
   { name: "Przyjemności", color: "#b7aed1", icon: "cup" },
   { name: "Pozostałe", color: "#9baeb6", icon: "dots" },
 ] as const;
+const EXPENSE_PAGE_SIZE = 200;
 type Expense = {
   hasReceipt: boolean;
   items: ReceiptItem[];
@@ -123,7 +134,8 @@ function peopleLabel(count: number): string {
   return polishPhrase(count, "osoba", "osoby", "osób");
 }
 
-function showMoney(amount: number): string {
+function showMoney(amount: number | bigint | null): string {
+  if (amount === null) return "—";
   try {
     return formatMoney(amount);
   } catch {
@@ -1093,13 +1105,17 @@ export default function App() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [group, setGroup] = useState<Group | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [expensePage, setExpensePage] = useState<ExpensePage | null>(null);
+  const [summary, setSummary] = useState<Awaited<
+    ReturnType<typeof getExpenseSummary>
+  > | null>(null);
+  const [summaryError, setSummaryError] = useState("");
   const [page, setPage] = useState<AppPage>("overview");
-  const [month, setMonth] = useState(() =>
-    formatLocalDate(new Date()).slice(0, 7),
-  );
+  const [period, setPeriod] = useState<ExpensePeriod>(() => currentMonth());
+  const [offset, setOffset] = useState(0);
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
+  const search = query.trim();
   const [showForm, setShowForm] = useState(false);
   const [receiptMode, setReceiptMode] = useState(false);
   const [viewReceipt, setViewReceipt] = useState<string | null>(null);
@@ -1166,53 +1182,74 @@ export default function App() {
     };
   }, [group?.id]);
   useEffect(() => {
-    if (!group) return;
-    let cancelled = false;
+    const groupId = group?.id;
+    if (!groupId) return;
+    const controller = new AbortController();
     setLoading(true);
-    setExpenses([]);
-    const groupId = group.id;
-    listExpenses(groupId, month)
-      .then((rows) => {
-        if (cancelled) return;
-        setExpenses(
-          rows.map((row) => ({
-            id: row.id,
-            title: row.title,
-            amount: row.total_minor,
-            category: row.category,
-            date: row.purchase_date,
-            payer: row.payer_display_name,
-            payerId: row.payer_participant_id,
-            hasReceipt: row.has_receipt,
-            items: row.items,
-            version: row.version,
-            canEdit: row.can_edit,
-            paidByMe: row.paid_by_me,
-            participants: row.participants,
-            splitMode: row.split_mode,
-            itemAssignments: row.item_assignments,
-          })),
-        );
-        setError("");
+    setExpensePage(null);
+    setError("");
+    const timer = window.setTimeout(
+      () => {
+        listExpenses(
+          groupId,
+          {
+            ...periodParams(period),
+            q: search,
+            offset,
+            limit: period.kind === "month" ? undefined : EXPENSE_PAGE_SIZE,
+          },
+          controller.signal,
+        )
+          .then((result) => {
+            if (!controller.signal.aborted) setExpensePage(result);
+          })
+          .catch((err: unknown) => {
+            if (!controller.signal.aborted) setError(errorText(err));
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) setLoading(false);
+          });
+      },
+      search ? 250 : 0,
+    );
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [group?.id, period, search, offset, reloadToken]);
+  useEffect(() => {
+    const groupId = group?.id;
+    if (!groupId) return;
+    const controller = new AbortController();
+    setSummary(null);
+    setSummaryError("");
+    getExpenseSummary(groupId, periodParams(period), controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setSummary(result);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(errorText(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setSummaryError(errorText(err));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [group?.id, month, reloadToken]);
+    return () => controller.abort();
+  }, [group?.id, period, reloadToken]);
+  function selectPeriod(next: ExpensePeriod) {
+    setPeriod(next);
+    setOffset(0);
+  }
+  function updateQuery(next: string) {
+    setQuery(next);
+    if (next.trim() !== search) setOffset(0);
+  }
   function selectGroup(next: Group) {
     const sameGroup = group?.id === next.id;
     setGroup(next);
     if (sameGroup) return;
-    setExpenses([]);
+    setExpensePage(null);
+    setSummary(null);
     setParticipants([]);
     setCategory("all");
     setQuery("");
+    setOffset(0);
     setNotice("");
     setError("");
     setShowForm(false);
@@ -1284,7 +1321,8 @@ export default function App() {
       else await createExpense(group.id, payload);
       setNotice(`Dodano „${payload.title}”.`);
     }
-    setMonth(payload.purchase_date.slice(0, 7));
+    selectPeriod(monthPeriod(payload.purchase_date));
+    setPage("expenses");
     setCategory("all");
     setQuery("");
     setReloadToken((value) => value + 1);
@@ -1323,13 +1361,8 @@ export default function App() {
     setParticipants((current) =>
       current.map((person) => (person.id === id ? saved : person)),
     );
-    setExpenses((current) =>
-      current.map((expense) =>
-        expense.payerId === id
-          ? { ...expense, payer: saved.display_name }
-          : expense,
-      ),
-    );
+    setOffset(0);
+    setReloadToken((value) => value + 1);
   }
   async function retirePerson(id: string) {
     if (!group) throw new Error("Brak grupy.");
@@ -1344,52 +1377,86 @@ export default function App() {
     try {
       await voidExpense(group.id, expense.id, expense.version);
       setNotice(`Anulowano „${expense.title}”.`);
+      setOffset(0);
       setReloadToken((value) => value + 1);
     } catch (err) {
       setError(errorText(err));
     }
   }
-  const monthly = expenses.filter((e) => e.date.startsWith(month));
-  const total = monthly.reduce((sum, e) => sum + e.amount, 0);
-  const budget = group?.monthly_budget_minor ?? null;
-  const remaining = budget == null ? null : budgetRemainingMinor(total, budget);
+  const calendarMonth = currentMonth();
+  const selectedYear = period.kind === "all" ? calendarMonth.year : period.year;
+  const {
+    label: periodLabel,
+    summaryLabel,
+    showBudget,
+  } = periodPresentation(period);
+  const total =
+    expensePage && !search
+      ? expensePage.totalMinor
+      : summary
+        ? BigInt(summary.total_minor)
+        : null;
+  const count = (search ? null : expensePage?.totalCount) ?? summary?.count;
+  const paidByMe = summary ? BigInt(summary.paid_by_me_minor) : null;
+  const budget = showBudget ? (group?.monthly_budget_minor ?? null) : null;
+  const remaining =
+    budget === null || total === null ? null : BigInt(budget) - total;
+  const spentTowardBudget =
+    remaining === null || budget === null
+      ? 0
+      : remaining < 0n
+        ? budget
+        : budget - Number(remaining);
   const budgetPercent =
-    budget == null ? null : budgetSpentPercent(total, budget);
-  const paidByMe = monthly
-    .filter((e) => e.paidByMe)
-    .reduce((sum, e) => sum + e.amount, 0);
+    budget === null ? 0 : budgetSpentPercent(spentTowardBudget, budget);
   const categoryTotals = categories.map((c) => ({
     ...c,
-    total: monthly
-      .flatMap(expenseCategoryAmounts)
-      .filter((part) => part.category === c.name)
-      .reduce((sum, part) => sum + part.amount_minor, 0),
+    total: BigInt(summary?.category_totals[c.name] ?? 0),
   }));
-  const visible = monthly
-    .filter(
-      (e) =>
-        (category === "all" ||
-          expenseCategoryAmounts(e).some(
+  const expenses: Expense[] = (expensePage?.expenses ?? []).map((row) => ({
+    id: row.id,
+    title: row.title,
+    amount: row.total_minor,
+    category: row.category,
+    date: row.purchase_date,
+    payer: row.payer_display_name,
+    payerId: row.payer_participant_id,
+    hasReceipt: row.has_receipt,
+    items: row.items,
+    version: row.version,
+    canEdit: row.can_edit,
+    paidByMe: row.paid_by_me,
+    participants: row.participants,
+    splitMode: row.split_mode,
+    itemAssignments: row.item_assignments,
+  }));
+  const visible =
+    category === "all"
+      ? expenses
+      : expenses.filter((expense) =>
+          expenseCategoryAmounts(expense).some(
             (part) => part.category === category,
-          )) &&
-        e.title.toLocaleLowerCase("pl").includes(query.toLocaleLowerCase("pl")),
-    )
-    .sort((a, b) => b.date.localeCompare(a.date));
-  let end = 0;
+          ),
+        );
+  const displayed = page === "overview" ? visible.slice(0, 5) : visible;
+  const displayedRange =
+    offset > 0 && category === "all" && displayed.length > 0
+      ? `${offset + 1}–${offset + displayed.length}`
+      : displayed.length;
+  const hasMore =
+    expensePage !== null && offset + expenses.length < expensePage.totalCount;
+  const chartTotal = summary ? BigInt(summary.total_minor) : 0n;
+  let categorySum = 0n;
+  const percentage = (value: bigint) =>
+    Number((value * 10000n) / (chartTotal || 1n)) / 100;
   const gradient = categoryTotals
-    .filter((c) => c.total > 0)
+    .filter((c) => c.total > 0n)
     .map((c) => {
-      const start = end;
-      end += (c.total / (total || 1)) * 100;
-      return `${c.color} ${start}% ${end}%`;
+      const start = percentage(categorySum);
+      categorySum += c.total;
+      return `${c.color} ${start}% ${percentage(categorySum)}%`;
     })
     .join(", ");
-  const monthLabel = month
-    ? new Date(`${month}-01T12:00:00`).toLocaleDateString("pl-PL", {
-        month: "long",
-        year: "numeric",
-      })
-    : "Wybierz miesiąc";
   const noParticipantMessage =
     participants.length === 0
       ? "W tej grupie nie ma uczestnika. Wpisz imię przy wydatku albo dodaj osobę w sekcji Osoby."
@@ -1398,6 +1465,7 @@ export default function App() {
     setPage(next);
     setCategory("all");
     setQuery("");
+    setOffset(0);
   }
   return (
     <div className="app-shell">
@@ -1597,24 +1665,105 @@ export default function App() {
           {group && (page === "overview" || page === "expenses") && (
             <>
               <div className="period-bar">
-                <div>
-                  <span className="period-dot" />
-                  <h2 className="month-title">{monthLabel}</h2>
-                  <span className="period-caption">
-                    Wasz miesiąc w liczbach
-                  </span>
+                <h2 className="period-title">{periodLabel}</h2>
+                <div className="period-controls">
+                  <div
+                    className="period-shortcuts"
+                    role="group"
+                    aria-label="Skróty okresu"
+                  >
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-pressed={
+                        period.kind === "month" &&
+                        period.year === calendarMonth.year &&
+                        period.month === calendarMonth.month
+                      }
+                      onClick={() => selectPeriod(calendarMonth)}
+                    >
+                      Ten miesiąc
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-pressed={
+                        period.kind === "year" &&
+                        period.year === calendarMonth.year
+                      }
+                      onClick={() =>
+                        selectPeriod({ kind: "year", year: calendarMonth.year })
+                      }
+                    >
+                      Ten rok
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-pressed={period.kind === "all"}
+                      onClick={() => selectPeriod({ kind: "all" })}
+                    >
+                      Wszystkie
+                    </button>
+                  </div>
+                  <label>
+                    Rok
+                    <select
+                      value={period.kind === "all" ? "" : selectedYear}
+                      onChange={(event) => {
+                        const year = event.target.value;
+                        selectPeriod(
+                          period.kind === "month"
+                            ? { ...period, year }
+                            : { kind: "year", year },
+                        );
+                      }}
+                    >
+                      <option value="" disabled>
+                        Wybierz rok
+                      </option>
+                      {periodYears(calendarMonth.year, selectedYear).map(
+                        (year) => (
+                          <option key={year} value={year}>
+                            {year}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                  <label>
+                    Miesiąc
+                    <select
+                      value={period.kind === "month" ? period.month : ""}
+                      onChange={(event) => {
+                        const month = event.target.value;
+                        selectPeriod(
+                          month
+                            ? { kind: "month", year: selectedYear, month }
+                            : { kind: "year", year: selectedYear },
+                        );
+                      }}
+                    >
+                      <option value="" disabled={period.kind === "all"}>
+                        {period.kind === "all" ? "Wybierz miesiąc" : "Cały rok"}
+                      </option>
+                      {MONTH_NAMES.map((month, index) => (
+                        <option
+                          key={month}
+                          value={String(index + 1).padStart(2, "0")}
+                        >
+                          {month}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
-                <label className="month-select">
-                  <span className="sr-only">Wybierz miesiąc</span>
-                  <input
-                    type="month"
-                    value={month}
-                    onChange={(event) => {
-                      if (event.target.value) setMonth(event.target.value);
-                    }}
-                  />
-                </label>
               </div>
+              {summaryError && (
+                <p className="banner-error" role="alert">
+                  Nie udało się wczytać podsumowania. {summaryError}
+                </p>
+              )}
               {!loading && group && !error && participants.length === 0 && (
                 <div className="banner-error" role="status">
                   {noParticipantMessage}
@@ -1637,10 +1786,7 @@ export default function App() {
                   </button>
                 </div>
               )}
-              <section
-                className="stats-grid"
-                aria-label="Podsumowanie miesiąca"
-              >
+              <section className="stats-grid" aria-label={summaryLabel}>
                 <article className="stat-card total-card">
                   <div className="stat-top">
                     <span>Łączne wydatki</span>
@@ -1649,67 +1795,41 @@ export default function App() {
                   <strong className="stat-value">{showMoney(total)}</strong>
                   <div className="stat-foot">
                     <span className="light-dot" />
-                    {polishPhrase(
-                      monthly.length,
-                      "wydatek",
-                      "wydatki",
-                      "wydatków",
-                    )}{" "}
-                    w tym miesiącu
+                    {count !== undefined &&
+                      polishPhrase(count, "wydatek", "wydatki", "wydatków")}
                   </div>
                   <div className="card-decoration" />
                 </article>
-                <article className="stat-card">
-                  {budget != null &&
-                  remaining != null &&
-                  budgetPercent != null ? (
-                    <>
-                      <div className="stat-top">
-                        <span>Pozostało w budżecie</span>
-                        <span className="mini-icon">
-                          <Icon name="leaf" size={19} />
-                        </span>
-                      </div>
-                      <strong
-                        className={`stat-value ${remaining < 0 ? "negative" : ""}`}
-                      >
-                        {showMoney(remaining)}
-                      </strong>
+                {budget !== null && (
+                  <article className="stat-card budget-card">
+                    <div className="stat-top">
+                      <span>Pozostało w budżecie</span>
+                      <span className="mini-icon">
+                        <Icon name="leaf" size={19} />
+                      </span>
+                    </div>
+                    <strong
+                      className={`stat-value ${remaining !== null && remaining < 0n ? "negative" : ""}`}
+                    >
+                      {showMoney(remaining)}
+                    </strong>
+                    {remaining !== null && (
                       <div
                         className="budget-track"
                         role="meter"
                         aria-label="Wykorzystanie budżetu"
                         aria-valuemin={0}
                         aria-valuemax={budget}
-                        aria-valuenow={Math.min(Math.max(total, 0), budget)}
+                        aria-valuenow={spentTowardBudget}
                       >
                         <span style={{ width: `${budgetPercent}%` }} />
                       </div>
-                      <div className="stat-foot">
-                        Budżet: {showMoney(budget)}
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="stat-top">
-                        <span>Podsumowanie wydatków</span>
-                        <span className="mini-icon">
-                          <Icon name="leaf" size={19} />
-                        </span>
-                      </div>
-                      <strong className="stat-value">{showMoney(total)}</strong>
-                      <div className="stat-foot">
-                        {polishPhrase(
-                          monthly.length,
-                          "wydatek",
-                          "wydatki",
-                          "wydatków",
-                        )}{" "}
-                        w tym miesiącu. Ta grupa nie ma budżetu.
-                      </div>
-                    </>
-                  )}
-                </article>
+                    )}
+                    <div className="stat-foot">
+                      Budżet miesięczny {showMoney(budget)}
+                    </div>
+                  </article>
+                )}
                 <article className="stat-card">
                   <div className="stat-top">
                     <span>Twój udział w płatnościach</span>
@@ -1750,7 +1870,7 @@ export default function App() {
                         <div>
                           <span>Łącznie</span>
                           <strong>{showMoney(total)}</strong>
-                          <small>w tym miesiącu</small>
+                          <small className="period-title">{periodLabel}</small>
                         </div>
                       </div>
                       <div className="legend">
@@ -1800,11 +1920,8 @@ export default function App() {
                 <div className="panel-heading">
                   <div>
                     <h2>
-                      {page === "overview"
-                        ? "Ostatnie wydatki"
-                        : "Wszystkie wydatki"}
+                      {page === "overview" ? "Ostatnie wydatki" : "Wydatki"}
                     </h2>
-                    <p>Codzienność zapisana w szczegółach</p>
                   </div>
                   {page === "overview" && (
                     <button
@@ -1816,17 +1933,21 @@ export default function App() {
                   )}
                 </div>
                 <div className="filters">
-                  <label className="search">
-                    <Icon name="search" size={18} />
-                    <span className="sr-only">Szukaj wydatku</span>
-                    <input
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Szukaj wydatku…"
-                    />
+                  <label>
+                    Szukaj wydatku
+                    <span className="search">
+                      <Icon name="search" size={18} />
+                      <input
+                        type="search"
+                        value={query}
+                        onChange={(e) => updateQuery(e.target.value)}
+                        placeholder="Tytuł lub płatnik"
+                        maxLength={200}
+                      />
+                    </span>
                   </label>
                   <label>
-                    <span className="sr-only">Filtruj kategorię</span>
+                    Filtruj kategorię
                     <select
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
@@ -1851,10 +1972,7 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {(page === "overview"
-                        ? visible.slice(0, 5)
-                        : visible
-                      ).map((expense) => {
+                      {displayed.map((expense) => {
                         const names = [
                           ...new Set(
                             expenseCategoryAmounts(expense).map(
@@ -1952,19 +2070,16 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
-                {visible.length === 0 && (
+                {expensePage && displayed.length === 0 && (
                   <div className="empty-state">
                     <Icon name="search" size={28} />
                     <h3>Tu jeszcze jest spokojnie.</h3>
-                    <p>
-                      Brak wydatków pasujących do wybranego miesiąca lub
-                      filtrów.
-                    </p>
+                    <p>Brak wydatków pasujących do filtrów na tej stronie.</p>
                     <button
                       className="text-button"
                       onClick={() => {
                         setCategory("all");
-                        setQuery("");
+                        updateQuery("");
                       }}
                     >
                       Wyczyść filtry
@@ -1972,11 +2087,37 @@ export default function App() {
                   </div>
                 )}
                 <div className="table-footer">
-                  {polishPhrase(
-                    visible.length,
-                    "pasujący wydatek",
-                    "pasujące wydatki",
-                    "pasujących wydatków",
+                  <span role="status">
+                    {expensePage &&
+                      `Pokazano ${displayedRange} z ${expensePage.totalCount}`}
+                    {expensePage &&
+                      category !== "all" &&
+                      " · Filtr kategorii obejmuje bieżącą stronę."}
+                  </span>
+                  {page === "expenses" && (offset > 0 || hasMore) && (
+                    <nav
+                      className="expense-pagination"
+                      aria-label="Strony wydatków"
+                    >
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={loading || offset === 0}
+                        onClick={() =>
+                          setOffset(Math.max(0, offset - EXPENSE_PAGE_SIZE))
+                        }
+                      >
+                        Poprzednia strona
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={loading || !hasMore}
+                        onClick={() => setOffset(offset + expenses.length)}
+                      >
+                        Następna strona
+                      </button>
+                    </nav>
                   )}
                   <span>Kwoty w PLN</span>
                 </div>
