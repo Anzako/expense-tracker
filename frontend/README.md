@@ -46,7 +46,7 @@ Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package
 
 ## Rozliczenia
 
-Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy i nieanulowane spłaty, niezależnie od miesiąca. Przy propozycji jest „Oznacz jako spłacone”. Formularz „Dodaj spłatę” zaczyna od pierwszej takiej propozycji i przyjmuje kwotę w złotych, nie większą niż ta propozycja. Data może być od 2000-01-01 do roku naprzód. Lista pokazuje najwyżej 50 najnowszych spłat i pozwala anulować wpis płatnikowi, odbiorcy i właścicielowi. Drugie kliknięcie w tej samej chwili nie wysyła drugiej prośby. Na wąskim ekranie pola i przyciski układają się jeden pod drugim. Funkcja wymaga migracji `d4b7e2a91c58`.
+Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy oraz nieanulowane długi i spłaty, niezależnie od miesiąca. Przy propozycji jest „Oznacz jako spłacone”. Formularz ma wybór „Dług” albo „Spłata”, listę aktywnych osób (także bez konta), kwotę w złotych, datę i opcjonalną notatkę. Spłata nie może być większa niż bieżąca propozycja przelewu. Dług nie używa tego limitu. Data może być od 2000-01-01 do roku naprzód. Lista pokazuje najwyżej 50 najnowszych wpisów, z rodzajem, i pozwala anulować wpis zgodnie z uprawnieniami. Drugie kliknięcie w tej samej chwili nie wysyła drugiej prośby. Na wąskim ekranie pola i przyciski układają się jeden pod drugim. Funkcja wymaga migracji `e6a1c9d84f20`.
 
 ## Dodawanie z paragonu
 

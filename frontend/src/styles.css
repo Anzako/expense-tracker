@@ -935,6 +935,7 @@ form input[name="receiptCategories"] {
   background: #fcf0e9;
   padding: 10px;
   border-radius: 6px;
+  scroll-margin-top: 56px;
 }
 .banner-error {
   background: #fcf0e9;
@@ -1879,6 +1880,39 @@ main :is(input, textarea, select) {
   grid-template-columns: 1fr;
   gap: 12px;
   margin: 12px 0 20px;
+}
+
+.kind-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.kind-choice legend {
+  font-weight: 550;
+  margin-bottom: 6px;
+}
+
+.settlement-form .kind-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.settlement-form .kind-choice label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 550;
+}
+
+.settlement-form .kind-choice input {
+  width: 1.25rem;
+  min-height: 1.25rem;
+  flex: 0 0 auto;
 }
 
 .settlement-form label {

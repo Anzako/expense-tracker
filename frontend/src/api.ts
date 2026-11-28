@@ -107,20 +107,23 @@ export function getGroupBalances(
   return request("/api/groups/" + groupId + "/balances", { signal });
 }
 
-export type SettlementMember = {
-  user_id: string;
+export type EntryKind = "debt" | "settlement";
+
+export type BalanceEntryParty = {
   participant_id: string;
   display_name: string;
+  user_id: string | null;
   is_owner: boolean;
 };
 
-export type SettlementRecord = {
+export type BalanceEntryRecord = {
   id: string;
   group_id: string;
-  payer_user_id: string;
-  receiver_user_id: string;
-  payer_display_name: string;
-  receiver_display_name: string;
+  kind: EntryKind;
+  from_participant_id: string;
+  to_participant_id: string;
+  from_display_name: string;
+  to_display_name: string;
   amount_minor: string;
   settled_on: string;
   note: string | null;
@@ -131,45 +134,46 @@ export type SettlementRecord = {
   can_cancel: boolean;
 };
 
-export type SettlementList = {
+export type BalanceEntryList = {
   actor_user_id: string;
   actor_is_owner: boolean;
   limit: number;
-  members: SettlementMember[];
-  settlements: SettlementRecord[];
+  participants: BalanceEntryParty[];
+  entries: BalanceEntryRecord[];
 };
 
-export type SettlementInput = {
-  payer_user_id: string;
-  receiver_user_id: string;
+export type BalanceEntryInput = {
+  kind: EntryKind;
+  from_participant_id: string;
+  to_participant_id: string;
   amount_minor: number;
   settled_on: string;
   note?: string;
 };
 
-export function listSettlements(
+export function listBalanceEntries(
   groupId: string,
   signal?: AbortSignal,
-): Promise<SettlementList> {
-  return request("/api/groups/" + groupId + "/settlements", { signal });
+): Promise<BalanceEntryList> {
+  return request("/api/groups/" + groupId + "/balance-entries", { signal });
 }
 
-export function createSettlement(
+export function createBalanceEntry(
   groupId: string,
-  payload: SettlementInput,
-): Promise<SettlementRecord> {
-  return request("/api/groups/" + groupId + "/settlements", {
+  payload: BalanceEntryInput,
+): Promise<BalanceEntryRecord> {
+  return request("/api/groups/" + groupId + "/balance-entries", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
-export function cancelSettlement(
+export function cancelBalanceEntry(
   groupId: string,
-  settlementId: string,
-): Promise<SettlementRecord> {
+  entryId: string,
+): Promise<BalanceEntryRecord> {
   return request(
-    "/api/groups/" + groupId + "/settlements/" + settlementId + "/cancel",
+    "/api/groups/" + groupId + "/balance-entries/" + entryId + "/cancel",
     { method: "POST" },
   );
 }

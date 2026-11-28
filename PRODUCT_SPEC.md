@@ -127,24 +127,25 @@ Można podzielić cały wydatek równo pomiędzy wybrane osoby.
 - Weryfikujemy zgodność pozycji, rabatów i sumy paragonu. Nie ukrywamy różnic przez automatyczne dopisywanie brakujących pozycji.
 - Reguły dla napiwków, dostawy, opłat serwisowych, kaucji i zwrotów nie zostały jeszcze ustalone.
 
-## 10. Salda, uproszczone rozliczenia i spłaty
+## 10. Salda, uproszczone rozliczenia, długi i spłaty
 
-Zakładka „Rozliczenia” pokazuje saldo każdej aktywnej osoby oraz wycofane osoby z niezerowym saldem. Podstawą są wszystkie zatwierdzone wydatki wybranej grupy i nieanulowane spłaty, niezależnie od miesiąca. Lista „Kto komu ile” podaje proponowane kwoty wyrównania sald. Przy każdym takim przelewie jest „Oznacz jako spłacone”. Osobny formularz „Dodaj spłatę” przyjmuje płatnika, odbiorcę, kwotę w złotych, datę i opcjonalną notatkę.
+Zakładka „Rozliczenia” pokazuje saldo każdej aktywnej osoby oraz wycofane osoby z niezerowym saldem. Podstawą są wszystkie zatwierdzone wydatki wybranej grupy oraz nieanulowane długi i spłaty, niezależnie od miesiąca. Saldo jest liczone w locie: wydatki + długi − spłaty. Nic nie jest zapisywane jako suma pary. Lista „Kto komu ile” podaje proponowane kwoty wyrównania sald. Przy każdym takim przelewie jest „Oznacz jako spłacone”. Jeden formularz przyjmuje rodzaj „Dług” albo „Spłata”, obie aktywne osoby (także bez konta), kwotę w złotych, datę i opcjonalną notatkę. Nie ma nazwy ani kategorii.
 
 - Pierwsza wersja obsługuje wyłącznie PLN.
 - Koszt przypisany osobie i kwota faktycznie przez nią zapłacona są odrębne i wpływają na saldo.
-- Aplikacja dopuszcza uproszczenie przelewów między uczestnikami grupy z zachowaniem ich sald netto.
+- Dług od A do B oznacza, że A jest winien B. Obniża saldo A i podnosi saldo B. Nie ma limitu poza kwotą większą od zera i nie większą niż 99 999 999 999 groszy.
+- Spłata podnosi saldo płatnika i obniża saldo odbiorcy. Aplikacja dopuszcza uproszczenie przelewów między uczestnikami grupy z zachowaniem ich sald netto.
 - Przykład: Gabi jest winna Bartkowi 50 zł, a Bartek autorowi 50 zł. Można zaproponować przelew 50 zł od Gabi do autora. Zapis tej spłaty zeruje salda. Spłata Gabi do Bartka, której nie ma na liście propozycji, jest odrzucana jako nadpłata.
-- Można rejestrować częściowe spłaty, do wysokości bieżącej propozycji przelewu od płatnika do odbiorcy. Większa kwota jest odrzucana.
-- Spłatę może zapisać albo anulować płatnik, odbiorca albo właściciel grupy. Inny członek widzi listę, ale nie zmienia jej. Osoba spoza grupy nie dostaje danych grupy.
+- Można rejestrować częściowe spłaty, do wysokości bieżącej propozycji przelewu od płatnika do odbiorcy. Większa kwota jest odrzucana. Ten limit zostaje (osobno issue #19).
+- Między dwoma kontami wpis może zapisać albo anulować płatnik, odbiorca albo właściciel grupy. Gdy jedna strona nie ma konta, robi to strona z kontem albo właściciel. Inny członek widzi listę, ale dostaje 403. Osoba spoza grupy dostaje 404.
 - Anulowanie zostawia wiersz i przywraca saldo. Nie ma edycji ani twardego kasowania.
-- W pierwszej wersji nie ma etapu potwierdzania spłaty przez odbiorcę.
-- Nie uzgodniono integracji płatniczej. Zakres zakłada ewidencję spłat, nie automatyczne wykonywanie przelewów.
-- Stronami spłaty są konta w grupie. Osoba bez konta nadal jest w saldzie, ale nie może być płatnikiem ani odbiorcą zapisanej spłaty.
-- Formularz „Dodaj spłatę” zaczyna od pierwszej propozycji przelewu, której obie strony mają konto. Gdy takiej pary nie ma, płatnikiem jest zalogowana osoba.
-- Ta sama osoba jako płatnik i odbiorca dostaje komunikat „Płatnik i odbiorca muszą być różnymi osobami.”
-- Data spłaty mieści się między 2000-01-01 a rokiem od dzisiaj. Kwota 0, ujemna, ułamkowa albo logiczna jest odrzucana po polsku jako nieprawidłowe grosze.
-- Lista pokazuje najnowsze spłaty. Domyślnie jest ich 50, a parametr `limit` przyjmuje od 1 do 100.
+- W pierwszej wersji nie ma etapu potwierdzania wpisu przez drugą stronę.
+- Nie uzgodniono integracji płatniczej. Zakres zakłada ewidencję długów i spłat, nie automatyczne wykonywanie przelewów.
+- Stronami wpisu są uczestnicy grupy, także bez konta. Osoba wycofana nie może być stroną nowego wpisu. Zostaje w saldzie, gdy jej kwota nie jest zerem.
+- Formularz zaczyna od pierwszej propozycji przelewu, której obie strony są nadal aktywne. Gdy takiej pary nie ma, pierwszą osobą jest zalogowany uczestnik.
+- Ta sama osoba po obu stronach dostaje komunikat „Strony wpisu muszą być różnymi osobami.”
+- Data mieści się między 2000-01-01 a rokiem od dzisiaj. Kwota 0, ujemna, ułamkowa albo logiczna jest odrzucana po polsku jako nieprawidłowe grosze.
+- Lista pokazuje najnowsze wpisy, z rodzajem i anulowaniem. Domyślnie jest ich 50, a parametr `limit` przyjmuje od 1 do 100.
 - Drugie wysłanie formularza w tej samej chwili nie wysyła drugiej prośby. Osobnego klucza idempotencji w bazie nie ma.
 
 ## 11. Widoczność i uprawnienia
@@ -182,7 +183,7 @@ Poniższe elementy są zakresem projektowania, nie gotowym schematem tabel:
 - pliki zdjęć oraz roboczy wynik odczytu;
 - pozycje paragonu, kategorie i rabaty;
 - udziały kosztów i przypisane ilości;
-- zarejestrowane spłaty;
+- zarejestrowane długi i spłaty;
 - wyliczane salda i propozycje uproszczonych rozliczeń.
 
 Kolejność realizacji:
@@ -192,7 +193,7 @@ Kolejność realizacji:
 3. Bezpieczne dodawanie zdjęć z telefonu w lokalnej sieci i szkic paragonu.
 4. Lokalny OCR i proponowanie kategorii, sprawdzone na rzeczywistych paragonach.
 5. Korekta odczytu, tabela podziału, zatwierdzanie i trwały zapis.
-6. Salda, uproszczone rozliczenia i częściowe spłaty.
+6. Salda, uproszczone rozliczenia, długi i częściowe spłaty.
 
 ## 14. Decyzje pozostałe do uzgodnienia
 

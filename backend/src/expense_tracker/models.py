@@ -477,63 +477,68 @@ class GroupMembership(IdentityMixin, Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class Settlement(IdentityMixin, CreatedMixin, Base):
-    """Money paid back inside one group. Cancellation keeps the row."""
+class BalanceEntry(IdentityMixin, CreatedMixin, Base):
+    """A debt or a repayment between two participants. Cancellation keeps the row."""
 
-    __tablename__ = "settlements"
+    __tablename__ = "balance_entries"
     __table_args__ = (
-        CheckConstraint("amount_minor > 0", name="ck_settlements_amount_positive"),
+        CheckConstraint("amount_minor > 0", name="ck_balance_entries_amount_positive"),
         CheckConstraint(
-            "payer_user_id <> receiver_user_id",
-            name="ck_settlements_distinct_parties",
+            "kind IN ('debt', 'settlement')",
+            name="ck_balance_entries_kind",
+        ),
+        CheckConstraint(
+            "from_participant_id <> to_participant_id",
+            name="ck_balance_entries_distinct_parties",
         ),
         CheckConstraint(
             "note IS NULL OR (length(btrim(note)) > 0 AND length(note) <= 200)",
-            name="ck_settlements_note",
+            name="ck_balance_entries_note",
         ),
         CheckConstraint(
             "(canceled_at IS NULL AND canceled_by_user_id IS NULL) OR "
             "(canceled_at IS NOT NULL AND canceled_by_user_id IS NOT NULL)",
-            name="ck_settlements_cancel_state",
+            name="ck_balance_entries_cancel_state",
         ),
         ForeignKeyConstraint(
             ["group_id"],
             ["groups.id"],
-            name="fk_settlements_group",
+            name="fk_balance_entries_group",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["group_id", "payer_user_id"],
-            ["group_memberships.group_id", "group_memberships.user_id"],
-            name="fk_settlements_payer_member",
+            ["group_id", "from_participant_id"],
+            ["group_participants.group_id", "group_participants.id"],
+            name="fk_balance_entries_from_participant",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["group_id", "receiver_user_id"],
-            ["group_memberships.group_id", "group_memberships.user_id"],
-            name="fk_settlements_receiver_member",
+            ["group_id", "to_participant_id"],
+            ["group_participants.group_id", "group_participants.id"],
+            name="fk_balance_entries_to_participant",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
             ["created_by_user_id"],
             ["users.id"],
-            name="fk_settlements_creator",
+            name="fk_balance_entries_creator",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
             ["canceled_by_user_id"],
             ["users.id"],
-            name="fk_settlements_canceler",
+            name="fk_balance_entries_canceler",
             ondelete="RESTRICT",
         ),
-        Index("ix_settlements_group_created", "group_id", "created_at", "id"),
-        Index("ix_settlements_payer_user", "payer_user_id"),
-        Index("ix_settlements_receiver_user", "receiver_user_id"),
+        Index("ix_balance_entries_group_created", "group_id", "created_at", "id"),
+        Index("ix_balance_entries_from_participant", "from_participant_id"),
+        Index("ix_balance_entries_to_participant", "to_participant_id"),
     )
 
     group_id: Mapped[UUID] = mapped_column(nullable=False)
-    payer_user_id: Mapped[UUID] = mapped_column(nullable=False)
-    receiver_user_id: Mapped[UUID] = mapped_column(nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    from_participant_id: Mapped[UUID] = mapped_column(nullable=False)
+    to_participant_id: Mapped[UUID] = mapped_column(nullable=False)
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     settled_on: Mapped[date] = mapped_column(Date, nullable=False)
     note: Mapped[str | None] = mapped_column(String(200))
