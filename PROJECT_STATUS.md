@@ -16,6 +16,8 @@ Po zmianach z [PR #20](https://github.com/Anzako/expense-tracker/pull/20) odnoto
 
 Przy przeniesieniu wyboru grupy do nagłówka lokalnie zaliczono 58 testów frontendu (`npm test`, `npm run lint`, `npm run format:check`, `npm run build`) oraz ponownie 307 testów backendu i jeden pominięty (`uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest -q`). Testy backendu korzystały z odizolowanego PostgreSQL 16. Nie było płatnego wywołania API.
 
+Osobny job `e2e` w GitHub Actions sprawdza w Chromium (390×844 i 1280×800) rejestrację, logowanie, tworzenie grupy, dodanie uczestnika, wydatek z równym podziałem, ręczny paragon, dług, częściową spłatę i salda. Job używa własnego PostgreSQL 18, syntetycznych danych i wyłączonej integracji AI. Oba rozmiary przeszły w [CI PR #23](https://github.com/Anzako/expense-tracker/actions/runs/46144982879), gdzie dostępny jest raport HTML. Job dołącza też ślad i wideo po niepowodzeniu. [Uruchomienie lokalne na Windows](frontend/README.md#testy-e2e-na-windows).
+
 Długi i spłaty wymagają migracji Alembic `e6a1c9d84f20`, która przenosi istniejące spłaty do `balance_entries`. Na Renderze migracja jest uruchamiana przy starcie. Przed migracją bazy zawierającej dane sprawdź połączenie i wykonaj kopię zapasową. Instrukcje są w [README](README.md) i [przewodniku backendu](backend/README.md).
 
 ## Następne kroki
