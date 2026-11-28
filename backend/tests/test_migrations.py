@@ -670,7 +670,7 @@ def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
         "Zakupy sprzed migracji",
         2,
         300,
-        "9f2c6b18e4a7",
+        "d4b7e2a91c58",
     )
     with migration_engine.connect() as connection:
         assert (
@@ -706,7 +706,7 @@ def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
             connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            == "9f2c6b18e4a7"
+            == "d4b7e2a91c58"
         )
         assert (
             connection.execute(
@@ -725,5 +725,178 @@ def test_item_split_migration_keeps_receipt_items_and_blocks_on_assignment_rows(
         "Zakupy sprzed migracji",
         2,
         300,
-        "9f2c6b18e4a7",
+        "d4b7e2a91c58",
     )
+
+
+def test_settlement_migration_keeps_existing_group_and_blocks_on_rows(
+    migration_engine: Engine,
+) -> None:
+    config = alembic_config()
+    command.upgrade(config, "9f2c6b18e4a7")
+    group_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO groups (id, name) VALUES (:id, 'Dom przed spłatami')"),
+            {"id": group_id},
+        )
+    command.upgrade(config, "head")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+            == "d4b7e2a91c58"
+        )
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom przed spłatami"
+        )
+        assert (
+            connection.execute(text("SELECT count(*) FROM settlements")).scalar_one()
+            == 0
+        )
+        amount_check = connection.execute(
+            text("""
+                SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                WHERE conname = 'ck_settlements_amount_positive'
+            """)
+        ).scalar_one()
+        assert "amount_minor > 0" in amount_check
+
+    payer_id, receiver_id = uuid4(), uuid4()
+    payer_participant, receiver_participant = uuid4(), uuid4()
+    settlement_id = uuid4()
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("""
+                INSERT INTO users (id, email, display_name, password_hash)
+                VALUES
+                    (:payer, 'payer@example.org', 'Ala', 'hash'),
+                    (:receiver, 'receiver@example.org', 'Bartek', 'hash')
+            """),
+            {"payer": payer_id, "receiver": receiver_id},
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_participants
+                    (id, group_id, display_name, name_key)
+                VALUES
+                    (:payer, :group, 'Ala', 'ala'),
+                    (:receiver, :group, 'Bartek', 'bartek')
+            """),
+            {
+                "payer": payer_participant,
+                "receiver": receiver_participant,
+                "group": group_id,
+            },
+        )
+        connection.execute(
+            text("""
+                INSERT INTO group_memberships
+                    (id, group_id, user_id, participant_id)
+                VALUES
+                    (:payer_member, :group, :payer, :payer_participant),
+                    (:receiver_member, :group, :receiver, :receiver_participant)
+            """),
+            {
+                "payer_member": uuid4(),
+                "receiver_member": uuid4(),
+                "group": group_id,
+                "payer": payer_id,
+                "receiver": receiver_id,
+                "payer_participant": payer_participant,
+                "receiver_participant": receiver_participant,
+            },
+        )
+
+    def insert_settlement(**extra: object) -> None:
+        payload = {
+            "id": settlement_id,
+            "group": group_id,
+            "payer": payer_id,
+            "receiver": receiver_id,
+            "amount": 50,
+            "note": None,
+            "canceled_at": None,
+            "canceled_by": None,
+        }
+        payload.update(extra)
+        with migration_engine.begin() as connection:
+            connection.execute(
+                text("""
+                    INSERT INTO settlements (
+                        id, group_id, payer_user_id, receiver_user_id,
+                        amount_minor, settled_on, note, created_by_user_id,
+                        canceled_at, canceled_by_user_id
+                    ) VALUES (
+                        :id, :group, :payer, :receiver, :amount, DATE '2026-11-01',
+                        :note, :payer, :canceled_at, :canceled_by
+                    )
+                """),
+                payload,
+            )
+
+    with pytest.raises(IntegrityError):
+        insert_settlement(amount=0)
+    with pytest.raises(IntegrityError):
+        insert_settlement(receiver=payer_id)
+    with pytest.raises(IntegrityError):
+        insert_settlement(canceled_at=datetime.now(UTC), canceled_by=None)
+    insert_settlement(amount=250, note="zwrot za chleb")
+    with migration_engine.connect() as connection:
+        stored = connection.execute(
+            text("""
+                SELECT amount_minor, note, group_id
+                FROM settlements WHERE id = :id
+            """),
+            {"id": settlement_id},
+        ).one()
+        assert tuple(stored) == (250, "zwrot za chleb", group_id)
+    with pytest.raises(Exception, match="settlements are stored"):
+        command.downgrade(config, "9f2c6b18e4a7")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+            == "d4b7e2a91c58"
+        )
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom przed spłatami"
+        )
+    with migration_engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM settlements WHERE id = :id"), {"id": settlement_id}
+        )
+    command.downgrade(config, "9f2c6b18e4a7")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT to_regclass('public.settlements')")
+            ).scalar_one()
+            is None
+        )
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom przed spłatami"
+        )
+    command.upgrade(config, "head")
+    with migration_engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM settlements")).scalar_one()
+            == 0
+        )
+        assert (
+            connection.execute(
+                text("SELECT name FROM groups WHERE id = :id"), {"id": group_id}
+            ).scalar_one()
+            == "Dom przed spłatami"
+        )

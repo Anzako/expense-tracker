@@ -475,3 +475,68 @@ class GroupMembership(IdentityMixin, Base):
         DateTime(timezone=True), server_default=func.now()
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Settlement(IdentityMixin, CreatedMixin, Base):
+    """Money paid back inside one group. Cancellation keeps the row."""
+
+    __tablename__ = "settlements"
+    __table_args__ = (
+        CheckConstraint("amount_minor > 0", name="ck_settlements_amount_positive"),
+        CheckConstraint(
+            "payer_user_id <> receiver_user_id",
+            name="ck_settlements_distinct_parties",
+        ),
+        CheckConstraint(
+            "note IS NULL OR (length(btrim(note)) > 0 AND length(note) <= 200)",
+            name="ck_settlements_note",
+        ),
+        CheckConstraint(
+            "(canceled_at IS NULL AND canceled_by_user_id IS NULL) OR "
+            "(canceled_at IS NOT NULL AND canceled_by_user_id IS NOT NULL)",
+            name="ck_settlements_cancel_state",
+        ),
+        ForeignKeyConstraint(
+            ["group_id"],
+            ["groups.id"],
+            name="fk_settlements_group",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "payer_user_id"],
+            ["group_memberships.group_id", "group_memberships.user_id"],
+            name="fk_settlements_payer_member",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["group_id", "receiver_user_id"],
+            ["group_memberships.group_id", "group_memberships.user_id"],
+            name="fk_settlements_receiver_member",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["created_by_user_id"],
+            ["users.id"],
+            name="fk_settlements_creator",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["canceled_by_user_id"],
+            ["users.id"],
+            name="fk_settlements_canceler",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_settlements_group_created", "group_id", "created_at", "id"),
+        Index("ix_settlements_payer_user", "payer_user_id"),
+        Index("ix_settlements_receiver_user", "receiver_user_id"),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(nullable=False)
+    payer_user_id: Mapped[UUID] = mapped_column(nullable=False)
+    receiver_user_id: Mapped[UUID] = mapped_column(nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    settled_on: Mapped[date] = mapped_column(Date, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(200))
+    created_by_user_id: Mapped[UUID] = mapped_column(nullable=False)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    canceled_by_user_id: Mapped[UUID | None] = mapped_column()

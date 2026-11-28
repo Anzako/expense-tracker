@@ -42,6 +42,7 @@ erDiagram
     EXPENSE_DISCOUNTS ||--o{ DISCOUNT_SHARES : rozdziela_rabat
     EXPENSE_PARTICIPANTS ||--o{ DISCOUNT_SHARES : korzysta
     GROUPS ||--o{ SETTLEMENTS : rejestruje_splaty
+    USERS ||--o{ SETTLEMENTS : placi_sprawdza_anuluje
     EXPENSES ||--o{ EXPENSE_REVISIONS : ma_historie
 ```
 
@@ -101,7 +102,7 @@ Propozycja: losowy token sesji w bezpiecznym ciasteczku; w bazie wyłącznie jeg
 - Aktywna nazwa w jednej grupie jest unikalna po normalizacji. `name_key` to imię po obcięciu końców, zsunięciu białych znaków i porównaniu bez wielkości liter. Częściowy indeks unikalny obowiązuje przy `retired_at IS NULL`. Wycofane rekordy mogą powtórzyć tę samą nazwę.
 - Ponowne dodanie nazwy wycofanej osoby wznawia ten sam rekord. Gdy wycofanych jest kilka, wraca ostatnio wycofany.
 - Nazwa nie służy do automatycznego łączenia tożsamości z kontem.
-- Referencje w wydatkach i spłatach wskazują ten rekord, a nie bezpośrednio `users`.
+- Referencje w wydatkach wskazują ten rekord, a nie bezpośrednio `users`. Spłata wskazuje konta płatnika i odbiorcy. Jej wpływ na saldo idzie przez uczestników powiązanych z tymi kontami w tej grupie.
 - `UNIQUE (group_id, id)` pozwala tworzyć klucze obce sprawdzające zgodność grupy.
 - Wycofanie uczestnika nie kasuje wiersza i nie usuwa jego dawnych wydatków.
 
@@ -292,27 +293,33 @@ Każdy rabat ma dokładnie rozdzieloną pełną kwotę. Nie sumujemy jednocześn
 
 ### `settlements`
 
-`id`, `group_id`, `from_participant_id`, `to_participant_id`, `amount_minor > 0`, `currency` = `PLN`, `paid_on`, `created_by_user_id`, `created_at`, `updated_at`, `version`, opcjonalne `voided_at`, `voided_by_user_id`, `client_request_id`.
+Wdrożona tabela, migracja `d4b7e2a91c58`. Wcześniejsza propozycja z `from_participant_id` / `to_participant_id`, `currency`, `version` i `client_request_id` nie weszła do tej migracji.
 
-- Płatnik i odbiorca spłaty należą do tej samej grupy; złożone FK do uczestników.
-- `CHECK (from_participant_id <> to_participant_id)`.
+`id`, `group_id` FK, `payer_user_id`, `receiver_user_id`, `amount_minor > 0` (`BIGINT`, grosze), `settled_on` (`DATE`), opcjonalne `note` (do 200 znaków), `created_by_user_id` FK, `created_at`, opcjonalne `canceled_at` i `canceled_by_user_id`.
+
+- Płatnik i odbiorca są różnymi kontami. Złożone FK `(group_id, payer_user_id)` i `(group_id, receiver_user_id)` wskazują `group_memberships`, więc konto musi mieć członkostwo tej grupy.
+- `CHECK` wymaga dodatniej kwoty, różnicy płatnika i odbiorcy, notatki pustej albo niepustej do 200 znaków oraz pary pól anulowania: oba puste albo oba ustawione.
+- Anulowanie nie kasuje wiersza. Cofnięcie migracji odmawia pracy, gdy jest choć jedna spłata.
 - Wpis jest rejestracją rzeczywistej spłaty, bez oczekiwania na potwierdzenie odbiorcy.
-- Częściowa spłata to zwykły wpis na mniejszą kwotę. Nie wymaga przypisania do pojedynczego paragonu, ponieważ rozliczamy saldo grupy.
-- Unikalność `(created_by_user_id, client_request_id)` chroni przed duplikatem przy ponowieniu żądania.
-- Nadpłaty i uprawnienia do rejestrowania cudzych spłat pozostają otwartą decyzją.
+- Częściowa spłata to zwykły wpis na mniejszą kwotę. Nie jest przypisana do jednego paragonu. Serwis odrzuca kwotę większą niż bieżąca propozycja przelewu od uczestnika płatnika do uczestnika odbiorcy.
+- Zapisać i anulować może płatnik, odbiorca albo właściciel grupy. Serwis blokuje wiersz grupy na czas zapisu.
+- Klucz idempotencji `client_request_id` nadal nie jest zapisany. Formularz blokuje drugie wysłanie w tej samej chwili; nowej kolumny na to nie dodajemy.
+- `settled_on` w bazie jest zwykłą datą. Serwis przyjmuje dzień od 2000-01-01 do roku od dzisiaj.
+- Lista API zwraca najnowsze wiersze, domyślnie 50 i najwyżej 100. To limit zapytania, nie ograniczenie tabeli.
+- Gdy salda grupy nie sumują się do zera, odczyt nie kończy się nieobsłużonym błędem. Serwer zapisuje w logu identyfikator grupy, bez kwot i nazw, i zwraca polski komunikat.
 
 ### Saldo jest wyliczane, nie ręcznie edytowane
 
 Nie tworzymy na początek tabeli `balances` ze zmienianym licznikiem. Dla uczestnika danej grupy:
 
 ```text
-saldo = zapłacone za zatwierdzone wydatki
-        − przypisane koszty zatwierdzonych wydatków
-        + wysłane spłaty
-        − otrzymane spłaty
+saldo uczestnika = zapłacone za zatwierdzone wydatki
+                 − przypisane koszty zatwierdzonych wydatków
+                 + nieanulowane spłaty wysłane przez powiązane konto
+                 − nieanulowane spłaty otrzymane przez powiązane konto
 ```
 
-Saldo dodatnie: osoba ma dostać zwrot. Saldo ujemne: ma dopłacić. Suma sald grupy musi wynosić zero. Uwzględniamy wyłącznie `confirmed` oraz nieanulowane spłaty. Oba tryby, `equal` i `items`, odejmują koszt osoby z `equal_shares`. Dla `items` ta kwota jest już po podziale pozycji i różnicy, więc saldo nie sumuje pozycji drugi raz. Osobne gałęzie SQL dla `item_shares` i `discount_shares` pozostają propozycją na podział według sztuk.
+Saldo dodatnie: osoba ma dostać zwrot. Saldo ujemne: ma dopłacić. Suma sald grupy musi wynosić zero. Uwzględniamy wyłącznie wydatki `confirmed` oraz spłaty z pustym `canceled_at`. Spłata zmienia saldo uczestnika powiązanego z kontem przez `group_memberships`. Osoba bez konta nie jest stroną spłaty. Oba tryby, `equal` i `items`, odejmują koszt osoby z `equal_shares`. Dla `items` ta kwota jest już po podziale pozycji i różnicy, więc saldo nie sumuje pozycji drugi raz. Osobne gałęzie SQL dla `item_shares` i `discount_shares` pozostają propozycją na podział według sztuk.
 
 Przykład: Ty płacisz 100 zł, koszty dzielicie po 50 zł z Gabi. Twoje saldo to +50 zł, Gabi −50 zł. Gabi rejestruje zwrot 20 zł: Twoje saldo wynosi +30 zł, Gabi −30 zł.
 
@@ -337,7 +344,7 @@ Utworzenie grupy z właścicielem, przyjęcie zaproszenia oraz edycja finansowa 
 
 `id`, `expense_id`, `version`, `changed_by_user_id`, `created_at`, `change_kind`, `snapshot_json`; `UNIQUE (expense_id, version)`.
 
-To prywatny, ograniczony schematem snapshot poprawionych danych i udziałów po zatwierdzeniu/edycji/anulowaniu, bez surowego OCR, tokenów i pliku zdjęcia. Kwoty zapisane są jako całkowite grosze. Aktualne tabele relacyjne pozostają źródłem sald; historii nie doliczamy drugi raz. Nie jest to log aplikacji. Wprowadzenie historii i jej dostępność są propozycją techniczną, nie dotychczas zatwierdzoną funkcją. Analogiczną historię spłat należy zaprojektować, zanim pozwolimy na ich edytowanie.
+To prywatny, ograniczony schematem snapshot poprawionych danych i udziałów po zatwierdzeniu/edycji/anulowaniu, bez surowego OCR, tokenów i pliku zdjęcia. Kwoty zapisane są jako całkowite grosze. Aktualne tabele relacyjne pozostają źródłem sald; historii nie doliczamy drugi raz. Nie jest to log aplikacji. Wprowadzenie historii i jej dostępność są propozycją techniczną, nie dotychczas zatwierdzoną funkcją. Spłaty nie mają osobnej historii edycji: korekta to anulowanie wiersza i nowy zapis.
 
 ## 11. Co sprawdza baza, a co serwisy
 
@@ -360,7 +367,7 @@ Poza indeksami PK/UNIQUE potrzebujemy przede wszystkim:
 - `receipt_items (receipt_id)`.
 - `item_shares (expense_id, participant_id)`.
 - `receipt_files (receipt_id)`; `ocr_runs (receipt_file_id, started_at DESC)`.
-- `settlements (group_id, paid_on, id)` oraz FK płatnika i odbiorcy.
+- `settlements (group_id, created_at, id)` oraz indeksy `payer_user_id` i `receiver_user_id`. Lista jest od najnowszego zapisu.
 - `auth_sessions (user_id)` i indeksu daty wygaśnięcia do porządkowania.
 
 Nie dodajemy indeksu na każde pole. FK po stronie dziecka wymagają świadomego dobrania indeksów — sam PostgreSQL nie tworzy ich automatycznie dla wszystkich referencji.
@@ -376,7 +383,7 @@ Nie zmieniamy już zastosowanej migracji `c47dca04048e`. Nie usuwamy bazy ani wo
 3. **Zaproszenia:** dołóż zaproszenia i jawne łączenie kont z uczestnikami.
 4. **Szkice i pliki:** wydatki są rodzicem. Paragon, zdjęcia i próby OCR dochodzą później jako opcjonalny załącznik `receipts` (zero albo jeden na wydatek), bez zmiany identyfikatora wydatku.
 5. **Podział:** kategoria wydatku jest już przy `expenses.category_id`. Pozycje paragonu, udziały i rabaty oraz serwis potwierdzania dochodzą później. Kategoria pojedynczego produktu pozostaje otwarta.
-6. **Rozliczenia:** spłaty, zapytania sald, propozycje przelewów i uzgodniona historia zmian.
+6. **Rozliczenia:** salda i propozycje przelewów są w aplikacji. Spłaty dochodzą migracją `d4b7e2a91c58` jako pusta tabela; nie zmienia ona istniejących wierszy. Przed jej uruchomieniem na używanej bazie potrzebna jest kopia. Historia edycji spłat pozostaje poza tą migracją.
 
 Przed każdą migracją na używanej bazie robimy backup. Testujemy przejście od obecnej rewizji na tymczasowej bazie PostgreSQL, zachowanie istniejącego rekordu grupy i poprawność ograniczeń. Nie wykonujemy testowych `downgrade` na bazie z rzeczywistymi danymi.
 
