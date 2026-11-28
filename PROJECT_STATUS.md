@@ -1,6 +1,6 @@
 # Expense Tracker — stan projektu
 
-Aktualizacja dokumentacji: 2026-11-27. Gałąź `cursor/group-settlements-be76` z `main` (`f510019`). Nie ruszano bazy właściciela. Migracja `d4b7e2a91c58` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia. Dodaje pustą tabelę `settlements` i nie zmienia istniejących wierszy.
+Aktualizacja dokumentacji: 2026-11-28. Gałąź `cursor/group-settlements-be76` połączona z `main` (`a96076b`, PR #18). Nie ruszano bazy właściciela. Migracja `d4b7e2a91c58` jest tylko w repozytorium; przed jej uruchomieniem na używanej bazie potrzebna jest kopia. Dodaje pustą tabelę `settlements` i nie zmienia istniejących wierszy.
 
 ## Spłaty w zakładce „Rozliczenia” (2026-11-27)
 
@@ -118,6 +118,7 @@ Nie mierzono jakości ani kosztu na prawdziwych paragonach. Analiza na Renderze 
 - `.README.md` jest faktyczną nazwą pliku głównego README; nie zmieniać nazwy bez sprawdzenia odwołań.
 
 ## Zasady pracy i uruchamiania
+- Przed pracą przeczytaj [Decyzje i ustalenia (#17)](https://github.com/Anzako/expense-tracker/issues/17): wspólne, niezależne od gałęzi źródło decyzji.
 - Przed pracą odczytaj `AGENTS.md`, ten status oraz odpowiednie dokumenty. Procedury agentów są w `.agents/skills/` (project-context, safe-start, change-and-commit); stare instrukcje Copilota usunięto. **Przy każdym commicie sprawdź i uaktualnij odpowiednie pliki Markdown w tym samym commicie**, a jeśli nie wymagają zmiany — odnotuj powód.
 - Uruchamiaj z **istniejącego lokalnego repozytorium**. Preferowana lokalizacja na głównym komputerze: `D:\Antek\Repos` (odszukaj katalog repo). Na drugim komputerze sprawdź `C:\Repos` oraz historyczne `C:\repos\expense-tracker`; lokalizacja niepotwierdzona.
 - **Używaj bieżącej skonfigurowanej bazy danych i zachowaj jej dane.** Nie twórz nowej bazy na potrzeby PR, nie resetuj wolumenu, nie wykonuj destrukcyjnych migracji bez zgody. Testy CI mają własną izolowaną bazę testową; nie podłączaj do nich bazy użytkownika.
@@ -172,6 +173,8 @@ Backend obsługuje `DATABASE_URL` dla aplikacji i `DATABASE_URL_UNPOOLED` dla Al
 3. Sprawdzić jakość i koszt analizy Anthropic na zestawie polskich paragonów. Endpoint i przycisk „Odczytaj przez AI” są w aplikacji i domyślnie wyłączone. Testowy Render z OCR w przeglądarce już odpowiada; do dokończenia na telefonie zostało założenie konta i zapis przykładowego paragonu. Analiza AI na tym hostingu wymaga osobnego klucza w panelu, nie w repozytorium.
 
 ## Historia
+- 2026-11-28: połączono `main` (`a96076b`, PR #18) z gałęzią spłat. Zostają i obowiązek czytania issue #17, i opis spłat. Limitu kwoty wobec propozycji przelewu nie zmieniano. Po połączeniu ruff przeszedł (61 plików), a pytest dał 301 passed, 1 skipped (płatny test). Kodu spłat nie zmieniano. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
+- 2026-11-27: w `AGENTS.md`, `.README.md` i w „Zasadach pracy” dopisano obowiązek czytania issue #17 oraz sprawdzenia otwartych issues i PR przed pracą. Kodu, testów i bazy nie ruszano.
 - 2026-11-27: poprawki spłat po recenzji. Formularz zaczyna od propozycji przelewu, złe kwoty i daty są po polsku, lista ma limit, a niespójne saldo nie kończy się nieobsłużonym błędem. Pytest z PostgreSQL 16: 301 passed, 1 skipped (płatny test). Ruff przeszedł (61 plików). Frontend na Node.js 22.23.4: 48 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano. Limitu kwoty wobec propozycji przelewu nie zmieniano.
 - 2026-11-27: spłaty w „Rozliczeniach”. Migracja `d4b7e2a91c58` dodaje pustą tabelę `settlements`. Pytest z PostgreSQL 16: 296 passed, 1 skipped (płatny test). Ruff przeszedł (61 plików). Frontend na Node.js 22.23.4: 45 testów, lint, format i build. Płatnego wywołania nie było. Bazy właściciela nie ruszano.
 - 2026-11-15: osobna linia rabatu obniża cenę poprzedniej pozycji, a napisy `12,0` i `12 zł` są złotymi. Pytest z PostgreSQL 16.15: 291 passed, 1 skipped (płatny test). Ruff przeszedł (58 plików). Płatnego wywołania nie było. Bazy właściciela nie ruszano.
