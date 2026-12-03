@@ -19,6 +19,9 @@ htmlcov/
 node_modules/
 dist/
 coverage/
+test-results/
+playwright-report/
+ms-playwright/
 
 # Editors and operating system
 .vscode/

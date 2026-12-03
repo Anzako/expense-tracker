@@ -45,6 +45,23 @@ Testy wykorzystują wbudowany runner Node.js i obejmują m.in. wybór okresu, pa
 
 Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package-lock.json`. Folderów `node_modules` i `dist` nie przenosimy przez Git.
 
+## Testy E2E na Windows
+
+Playwright sprawdza tę samą ścieżkę w Chromium przy 390×844 i 1280×800, w tym wybór okresu i wyszukiwanie historycznego wydatku. Każdy przebieg zapisuje syntetyczne konto, grupę i wydatki. W GitHub Actions job `e2e` korzysta z osobnego PostgreSQL 18 i publikuje raport HTML oraz ślady i wideo z nieudanych testów.
+
+Lokalnie uruchamiaj test wyłącznie z zatwierdzonym, odizolowanym środowiskiem testowym. Przed startem sprawdź, czy backend na `127.0.0.1:8000` korzysta z testowego PostgreSQL, ma aktualny schemat oraz ustawienia `SESSION_COOKIE_SECURE=false` i `RECEIPT_AI_PROVIDER=disabled`. Bez takiego środowiska korzystaj z zadania `e2e` w GitHub Actions.
+
+W drugim oknie PowerShell, z katalogu głównego:
+
+```powershell
+Set-Location frontend
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+Backend musi już działać, a port 5173 musi być wolny. Playwright sam uruchamia na nim Vite przez `npm run dev`. Raport otworzysz poleceniem `npx playwright show-report`.
+
 ## Rozliczenia
 
 Otwórz „Rozliczenia” w menu grupy, aby zobaczyć jej bieżące salda i propozycje przelewów. Plus oznacza kwotę do otrzymania, minus kwotę do zapłaty. Widok obejmuje wszystkie zatwierdzone wydatki grupy oraz nieanulowane długi i spłaty, niezależnie od miesiąca. Przy propozycji jest „Oznacz jako spłacone”. Formularz ma wybór „Dług” albo „Spłata”, listę aktywnych osób (także bez konta), kwotę w złotych, datę i opcjonalną notatkę. Spłata nie może być większa niż bieżąca propozycja przelewu. Dług nie używa tego limitu. Data może być od 2000-01-01 do roku naprzód. Lista pokazuje najwyżej 50 najnowszych wpisów, z rodzajem, i pozwala anulować wpis zgodnie z uprawnieniami. Drugie kliknięcie w tej samej chwili nie wysyła drugiej prośby. Na wąskim ekranie pola i przyciski układają się jeden pod drugim. Funkcja wymaga migracji `e6a1c9d84f20`.
