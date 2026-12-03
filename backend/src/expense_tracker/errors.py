@@ -10,6 +10,10 @@ class InvalidData(Exception):
         self.message = message
 
 
+class ConflictingExpensePeriods(InvalidData):
+    pass
+
+
 class Conflict(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)

@@ -364,7 +364,7 @@ Poza indeksami PK/UNIQUE potrzebujemy przede wszystkim:
 - `group_memberships (user_id, status, group_id)` — lista dostępnych grup.
 - `group_participants (group_id)` i `group_roles (group_id)`.
 - `group_invitations (invited_user_id, status)`.
-- `expenses (group_id, status, purchase_date DESC, id)` — lista wydatków i raporty.
+- `ix_expenses_group_purchase_date` na `expenses (group_id, purchase_date, id)` obsługuje zakres dat i kolejność listy od najnowszych wydatków. Lista i raporty wybierają wydatki ze statusem `confirmed`.
 - `expenses (group_id, payer_participant_id)`.
 - `receipts (expense_id)` — unikalność i tak daje ten indeks; osobny nie jest potrzebny.
 - `receipt_items (receipt_id)`.

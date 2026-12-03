@@ -137,6 +137,14 @@ Edycja grupy, uczestnika i wydatku przyjmuje `version` w treści żądania. Wyco
 
 Logowanie z telefonu wymaga osobnej [konfiguracji HTTPS w sieci domowej](#dostęp-z-telefonu-przez-https-windows).
 
+#### Lista i podsumowanie wydatków
+
+`GET /api/groups/{group_id}/expenses` zwraca tablicę potwierdzonych wydatków od najnowszej daty i identyfikatora. Aktywne członkostwo jest wymagane. Podaj `month=YYYY-MM` lub `year=YYYY`. Bez parametrów okresu lista obejmuje pełną historię. Podanie obu zwraca 400. Opcjonalne `q` wyszukuje fragment tytułu lub nazwy płatnika bez rozróżniania wielkości liter.
+
+`limit` od 1 do 500 oraz `offset` sterują stronicowaniem. Domyślny limit dla roku i pełnej historii to 200. Widok miesiąca bez `limit` zwraca wszystkie dopasowania. Nagłówki `X-Total-Count` i `X-Total-Minor` obejmują wszystkie dopasowania przed stronicowaniem.
+
+`GET /api/groups/{group_id}/expenses/summary` przyjmuje ten sam wybór okresu. Zwraca liczbę wydatków oraz kwotę łączną, płatności zalogowanej osoby i sumy kategorii dla całego okresu. Agregaty kwot są przekazywane jako tekst z całkowitą liczbą groszy.
+
 ### 8. Testy i jakość kodu
 
 W drugim terminalu, z katalogu `backend`:

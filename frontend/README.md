@@ -1,6 +1,6 @@
 # Expense Tracker — frontend
 
-Ekran wydatków w React, TypeScript i Vite. Kwoty są zapisywane przez API w PostgreSQL i zostają po odświeżeniu. Pasek budżetu pokazuje wykorzystanie budżetu grupy.
+Ekran wydatków w React, TypeScript i Vite. Kwoty są zapisywane przez API w PostgreSQL i zostają po odświeżeniu. Pasek budżetu pokazuje wykorzystanie budżetu grupy dla wybranego miesiąca.
 
 ## Uruchomienie
 
@@ -19,16 +19,16 @@ Z telefonu korzystaj z osobnego serwera HTTPS pod adresem Wi-Fi komputera, np. n
 ## Co można sprawdzić
 
 1. Dodaj wydatek z kwotą `0,10`, a następnie `0,20` — podsumowanie wzrośnie dokładnie o 30 groszy.
-2. Wybierz kategorię lub wpisz fragment nazwy w wyszukiwarce.
+2. Wybierz „Wszystkie” i wpisz fragment tytułu lub nazwy płatnika, aby odnaleźć starszy wydatek. Przy długiej liście użyj nawigacji między stronami.
 3. Kliknij kategorię obok wykresu, aby przejść do przefiltrowanej listy.
-4. Zmień miesiąc; dla pustego miesiąca pojawi się komunikat zamiast transakcji.
+4. Skorzystaj ze skrótów „Ten miesiąc” i „Ten rok” albo wybierz rok i miesiąc z list. Przy roku i pełnej historii pasek budżetu jest ukryty.
 5. Otwórz formularz i wpisz `0`, `-1` lub kwotę z trzema miejscami po przecinku — zapis zostanie odrzucony.
 6. Odśwież stronę — dodany wydatek zostaje. Przyciski „Edytuj” i „Anuluj” zapisują zmianę w bazie. Anulowany wydatek zachowuje udziały i historię.
 7. Otwórz „Osoby”, dodaj kogoś, spróbuj dodać to samo imię inną wielkością liter i wycofaj osobę, która nie jest ostatnia.
 8. W formularzu wydatku wpisz imię, które już jest na liście — wybrana zostanie ta osoba, bez drugiej pozycji.
 9. Nazwa grupy w nagłówku otwiera listę. Wybór zostaje po odświeżeniu. Przesunięcie palcem w lewo lub prawo po treści zmienia grupę.
 
-Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Podział kategorii i pasek budżetu są wizualizacjami, nie rozliczeniem między użytkownikami. „Twój udział w płatnościach” to suma wpisów opłaconych przez uczestnika przypisanego do zalogowanego konta.
+Wszystkie kwoty są przechowywane i sumowane jako całkowite grosze. Karty i wykres obejmują cały wybrany okres, również wpisy na dalszych stronach i poza wynikami wyszukiwania. Filtr kategorii działa na bieżącej stronie listy. „Twój udział w płatnościach” to suma wpisów opłaconych przez uczestnika przypisanego do zalogowanego konta.
 
 ## Kontrola kodu
 
@@ -41,15 +41,15 @@ npm run format:check
 npm run build
 ```
 
-Testy wykorzystują wbudowany runner Node.js; sprawdzają parsowanie, walidację i formatowanie kwot oraz klawiaturę menu grupy. `build` sprawdza typy i tworzy pliki w ignorowanym `dist/`. `npm run format` poprawia formatowanie.
+Testy wykorzystują wbudowany runner Node.js i obejmują m.in. wybór okresu, parametry i nagłówki listy API, operacje na kwotach i obsługę klawiatury w menu grupy. `build` sprawdza typy i tworzy pliki w ignorowanym `dist/`. `npm run format` poprawia formatowanie.
 
 Po pobraniu zmian z Git uruchom `npm ci`, aby odtworzyć zależności z `package-lock.json`. Folderów `node_modules` i `dist` nie przenosimy przez Git.
 
 ## Testy E2E na Windows
 
-Playwright sprawdza tę samą ścieżkę w Chromium przy 390×844 i 1280×800. Każdy przebieg zapisuje syntetyczne konto, grupę i wydatki. W GitHub Actions job `e2e` korzysta z osobnego PostgreSQL 18 i publikuje raport HTML oraz ślady i wideo z nieudanych testów.
+Playwright sprawdza tę samą ścieżkę w Chromium przy 390×844 i 1280×800, w tym wybór okresu i wyszukiwanie historycznego wydatku. Każdy przebieg zapisuje syntetyczne konto, grupę i wydatki. W GitHub Actions job `e2e` korzysta z osobnego PostgreSQL 18 i publikuje raport HTML oraz ślady i wideo z nieudanych testów.
 
-Aby uruchomić testy lokalnie, użyj lokalnego środowiska przeznaczonego do testów. Z katalogu głównego uruchom `docker compose up -d` i przygotuj backend według [instrukcji Windows](../backend/README.md#pierwsze-uruchomienie-na-nowym-komputerze). Ustaw `SESSION_COOKIE_SECURE=false` i `RECEIPT_AI_PROVIDER=disabled`. Po migracji uruchom backend na `127.0.0.1:8000`.
+Lokalnie uruchamiaj test wyłącznie z zatwierdzonym, odizolowanym środowiskiem testowym. Przed startem sprawdź, czy backend na `127.0.0.1:8000` korzysta z testowego PostgreSQL, ma aktualny schemat oraz ustawienia `SESSION_COOKIE_SECURE=false` i `RECEIPT_AI_PROVIDER=disabled`. Bez takiego środowiska korzystaj z zadania `e2e` w GitHub Actions.
 
 W drugim oknie PowerShell, z katalogu głównego:
 

@@ -92,9 +92,11 @@ def test_item_split_is_stored_edited_and_used_by_balances(client: TestClient) ->
             {"participant_ids": [ala, payer]},
         ],
     }
+    items = _items()
+    items[1]["category"] = "Przyjemności"
     created = client.post(
         f"{root}/expenses/with-receipt",
-        json={"expense": expense, "image_base64": _png(), "items": _items()},
+        json={"expense": expense, "image_base64": _png(), "items": items},
     )
     assert created.status_code == 201, created.text
     saved = created.json()
@@ -108,6 +110,16 @@ def test_item_split_is_stored_edited_and_used_by_balances(client: TestClient) ->
         {"participant_id": ala, "amount_minor": 83},
     ]
     assert sum(row["amount_minor"] for row in saved["equal_shares"]) == 250
+    summary = client.get(
+        f"{root}/expenses/summary", params={"month": expense["purchase_date"][:7]}
+    )
+    assert summary.status_code == 200
+    assert summary.json() == {
+        "count": 1,
+        "total_minor": "250",
+        "paid_by_me_minor": "250",
+        "category_totals": {"Zakupy spożywcze": "83", "Przyjemności": "167"},
+    }
     url = f"{root}/expenses/{saved['id']}"
     assert client.get(url).json()["item_assignments"] == saved["item_assignments"]
 

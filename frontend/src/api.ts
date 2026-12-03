@@ -1,4 +1,5 @@
 import type { GroupKind } from "./groups";
+import type { ExpensePeriodParams } from "./period";
 
 export type Group = {
   id: string;
@@ -211,7 +212,10 @@ async function errorMessage(response: Response): Promise<string> {
 
 export const SESSION_EXPIRED = "expense-session-expired";
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestResponse(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
   const isForm =
     typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(path, {
@@ -230,6 +234,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       window.dispatchEvent(new Event(SESSION_EXPIRED));
     throw new ApiError(response.status, await errorMessage(response));
   }
+  return response;
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await requestResponse(path, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -294,24 +303,78 @@ export function retireParticipant(
   );
 }
 
+export type ExpensePage = {
+  expenses: ExpenseRecord[];
+  totalCount: number;
+  totalMinor: bigint;
+};
+
+type ExpenseListParams = ExpensePeriodParams & {
+  q?: string;
+  offset?: number;
+  limit?: number;
+};
+
+type ExpenseSummary = {
+  count: number;
+  total_minor: string;
+  paid_by_me_minor: string;
+  category_totals: Record<string, string>;
+};
+
+function expenseParams(period: ExpensePeriodParams): URLSearchParams {
+  const params = new URLSearchParams();
+  if (period.month) params.set("month", period.month);
+  if (period.year) params.set("year", period.year);
+  return params;
+}
+
 export async function listExpenses(
   groupId: string,
-  month: string,
-): Promise<ExpenseRecord[]> {
-  const params = new URLSearchParams({ month });
-  const expenses = await request<
-    (Omit<ExpenseRecord, "items" | "split_mode" | "item_assignments"> & {
-      items?: ReceiptItem[];
-      split_mode?: SplitMode;
-      item_assignments?: ItemAssignment[];
-    })[]
-  >(`/api/groups/${groupId}/expenses?${params}`);
-  return expenses.map((expense) => ({
+  options: ExpenseListParams = {},
+  signal?: AbortSignal,
+): Promise<ExpensePage> {
+  const params = expenseParams(options);
+  const query = options.q?.trim();
+  if (query) params.set("q", query);
+  if (options.offset) params.set("offset", String(options.offset));
+  if (options.limit) params.set("limit", String(options.limit));
+  const response = await requestResponse(
+    `/api/groups/${groupId}/expenses${params.size ? `?${params}` : ""}`,
+    { signal },
+  );
+  const rows = (await response.json()) as ExpenseRecord[];
+  const expenses = rows.map((expense) => ({
     ...expense,
     items: expense.items ?? [],
     split_mode: expense.split_mode ?? "equal",
     item_assignments: expense.item_assignments ?? [],
   }));
+  const count = response.headers.get("X-Total-Count");
+  const total = response.headers.get("X-Total-Minor");
+  return {
+    expenses,
+    totalCount: count === null ? expenses.length : Number(count),
+    totalMinor:
+      total === null
+        ? expenses.reduce(
+            (sum, expense) => sum + BigInt(expense.total_minor),
+            0n,
+          )
+        : BigInt(total),
+  };
+}
+
+export function getExpenseSummary(
+  groupId: string,
+  period: ExpensePeriodParams,
+  signal: AbortSignal,
+): Promise<ExpenseSummary> {
+  const params = expenseParams(period);
+  return request(
+    `/api/groups/${groupId}/expenses/summary${params.size ? `?${params}` : ""}`,
+    { signal },
+  );
 }
 
 export function createExpense(

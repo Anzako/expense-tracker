@@ -32,6 +32,9 @@ test("od rejestracji do sald po wydatkach, długu i spłacie", async ({
   const email = `e2e-${runId}@example.com`;
   const password = randomUUID();
   const groupName = `Grupa E2E ${runId.slice(0, 8)}`;
+  const manualTitle = "Zakupy E2E";
+  const receiptTitle = "Paragon E2E";
+  const previousYear = Number(todayIso().slice(0, 4)) - 1;
   const menu = page.getByRole("navigation", { name: "Menu główne" });
   const balances = page.getByRole("region", { name: "Salda osób" });
   const transfer = page
@@ -111,12 +114,13 @@ test("od rejestracji do sald po wydatkach, długu i spłacie", async ({
       .getByRole("button", { name: "Dodaj wydatek", exact: true })
       .click();
     const expense = page.getByRole("dialog", { name: "Dodaj wydatek" });
-    const title = "Zakupy E2E";
-    await expense.getByLabel("Nazwa wydatku").fill(title);
+    await expense.getByLabel("Nazwa wydatku").fill(manualTitle);
     await expense
       .getByLabel("Kwota (zł)", { exact: true })
       .fill(minorToInput(manualMinor));
-    await expense.getByLabel("Data", { exact: true }).fill(todayIso());
+    await expense
+      .getByLabel("Data", { exact: true })
+      .fill(`${previousYear}-12-31`);
     await expense
       .getByRole("combobox", { name: "Kategoria", exact: true })
       .selectOption({ label: category });
@@ -126,7 +130,7 @@ test("od rejestracji do sald po wydatkach, długu i spłacie", async ({
     await expense.getByRole("button", { name: "Zapisz wydatek" }).click();
     await expect(expense).toBeHidden();
     await expect(
-      expenseRow(title).getByText(formatMoney(manualMinor)),
+      expenseRow(manualTitle).getByText(formatMoney(manualMinor)),
     ).toBeVisible();
     await menu.getByRole("button", { name: "Rozliczenia" }).click();
     await expectBalances(manualShare);
@@ -139,14 +143,13 @@ test("od rejestracji do sald po wydatkach, długu i spłacie", async ({
     const expense = page.getByRole("dialog", {
       name: "Dodaj wydatek z paragonu",
     });
-    const title = "Paragon E2E";
     await expense
       .getByLabel(/Wybierz obraz JPG, PNG lub WebP/)
       .setInputFiles(receiptImage);
     await expect(
       expense.getByRole("button", { name: "Odczytaj przez AI" }),
     ).toBeDisabled();
-    await expense.getByLabel("Nazwa wydatku").fill(title);
+    await expense.getByLabel("Nazwa wydatku").fill(receiptTitle);
     await expense
       .getByLabel("Kwota (zł)", { exact: true })
       .fill(minorToInput(receiptMinor));
@@ -164,7 +167,7 @@ test("od rejestracji do sald po wydatkach, długu i spłacie", async ({
     }
     await expense.getByRole("button", { name: "Zapisz wydatek" }).click();
     await expect(expense).toBeHidden();
-    const saved = expenseRow(title);
+    const saved = expenseRow(receiptTitle);
     await expect(saved.getByText(formatMoney(receiptMinor))).toBeVisible();
     await saved.getByRole("button", { name: "Paragon", exact: true }).click();
     const photo = page.getByRole("dialog", { name: "Zdjęcie paragonu" });
@@ -184,6 +187,33 @@ test("od rejestracji do sald po wydatkach, długu i spłacie", async ({
     await edit.getByRole("button", { name: "Zamknij formularz" }).click();
     await menu.getByRole("button", { name: "Rozliczenia" }).click();
     await expectBalances(expenseBalance);
+  });
+
+  await test.step("Wyszukiwanie wydatku z poprzedniego roku", async () => {
+    await menu.getByRole("button", { name: /^Wydatki/ }).click();
+    await page
+      .getByRole("button", { name: "Ten miesiąc", exact: true })
+      .click();
+    await expect(expenseRow(receiptTitle)).toBeVisible();
+    await expect(expenseRow(manualTitle)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Wszystkie", exact: true }).click();
+    await expect(expenseRow(manualTitle)).toBeVisible();
+    await expect(expenseRow(receiptTitle)).toBeVisible();
+    await page
+      .getByRole("searchbox", { name: "Szukaj wydatku" })
+      .fill("zakupy");
+    await expect(
+      page.getByText("Pokazano 1 z 1", { exact: true }),
+    ).toBeVisible();
+    await expect(expenseRow(manualTitle)).toBeVisible();
+    await expect(expenseRow(receiptTitle)).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("region", { name: "Podsumowanie wydatków (cała historia)" })
+        .getByText("2 wydatki", { exact: true }),
+    ).toBeVisible();
+    await menu.getByRole("button", { name: "Rozliczenia" }).click();
   });
 
   const withDebt = expenseBalance + BigInt(debtMinor);

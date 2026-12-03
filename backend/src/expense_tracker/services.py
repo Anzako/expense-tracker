@@ -1,10 +1,13 @@
+from calendar import monthrange
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from itertools import groupby
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, or_, select, true
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
 from expense_tracker.access import (
     AccessContext,
@@ -12,7 +15,13 @@ from expense_tracker.access import (
     require_group,
     require_membership,
 )
-from expense_tracker.errors import Conflict, Forbidden, InvalidData, NotFound
+from expense_tracker.errors import (
+    Conflict,
+    ConflictingExpensePeriods,
+    Forbidden,
+    InvalidData,
+    NotFound,
+)
 from expense_tracker.models import (
     Category,
     EqualShare,
@@ -35,6 +44,7 @@ from expense_tracker.schemas import (
     MAX_MINOR,
     EqualShareRead,
     ExpenseParticipantRead,
+    ExpensePeriodSummary,
     ExpenseRead,
     ExpenseUpdate,
     ExpenseWrite,
@@ -65,6 +75,7 @@ GROUP_VERSION_CONFLICT = (
     "Ta grupa została zmieniona w innym miejscu. Odśwież widok i spróbuj ponownie."
 )
 BUDGET_NOT_INTEGER = "Budżet podaj w całkowitych groszach."
+EXPENSE_PAGE_SIZE = 200
 
 
 @dataclass(frozen=True)
@@ -304,18 +315,148 @@ def list_expenses(
     membership = require_membership(session, group_id, access)
     statement = (
         select(Expense)
-        .where(Expense.group_id == group_id, Expense.status == "confirmed")
+        .where(*_expense_filters(group_id, month, None))
         .options(*EXPENSE_READ_OPTIONS)
-        .order_by(Expense.purchase_date.desc(), Expense.id.desc())
+        .order_by(*EXPENSE_ORDER)
     )
-    if month is not None:
-        start, end = _month_bounds(month)
-        statement = statement.where(
-            Expense.purchase_date >= start,
-            Expense.purchase_date < end,
-        )
     rows = session.scalars(statement).unique()
     return [_expense_read(expense, membership) for expense in rows]
+
+
+@dataclass(frozen=True)
+class ExpensePage:
+    expenses: list[ExpenseRead]
+    total_count: int
+    total_minor: int
+
+
+def list_expense_page(
+    session: Session,
+    group_id: UUID,
+    access: AccessContext,
+    *,
+    month: str | None,
+    year: str | None,
+    query: str | None,
+    limit: int | None,
+    offset: int,
+) -> ExpensePage:
+    membership = require_membership(session, group_id, access)
+    filters = _expense_filters(group_id, month, year)
+    if query and (search := query.strip()):
+        if "\x00" in search:
+            raise InvalidData("Wyszukiwanie zawiera niedozwolony znak.")
+        filters.append(
+            or_(
+                Expense.title.icontains(search, autoescape=True),
+                Expense.payer.has(
+                    GroupParticipant.display_name.icontains(search, autoescape=True)
+                ),
+            )
+        )
+    if limit is None and month is None:
+        limit = EXPENSE_PAGE_SIZE
+    page_ids = (
+        select(Expense.id)
+        .where(*filters)
+        .order_by(*EXPENSE_ORDER)
+        .limit(limit)
+        .offset(offset)
+        .subquery()
+    )
+    # The page and its totals share a statement snapshot, including empty pages.
+    totals = (
+        select(
+            func.count().label("total_count"),
+            func.coalesce(func.sum(Expense.total_minor), 0).label("total_minor"),
+        )
+        .where(*filters)
+        .subquery()
+    )
+    statement = (
+        select(Expense, totals.c.total_count, totals.c.total_minor)
+        .select_from(totals)
+        .outerjoin(page_ids, true())
+        .outerjoin(Expense, Expense.id == page_ids.c.id)
+        .options(*EXPENSE_READ_OPTIONS)
+        .order_by(*EXPENSE_ORDER)
+    )
+    rows = session.execute(statement).unique().all()
+    return ExpensePage(
+        [_expense_read(expense, membership) for expense, _, _ in rows if expense],
+        rows[0].total_count,
+        int(rows[0].total_minor),
+    )
+
+
+def _expense_filters(group_id: UUID, month: str | None, year: str | None):
+    if month is not None and year is not None:
+        raise ConflictingExpensePeriods("Wybierz miesiąc albo rok.")
+    filters = [Expense.group_id == group_id, Expense.status == "confirmed"]
+    if month is not None:
+        start, end = _month_bounds(month)
+        filters.append(Expense.purchase_date.between(start, end))
+    elif year is not None:
+        try:
+            number = int(year)
+            start, end = date(number, 1, 1), date(number, 12, 31)
+        except ValueError as exc:
+            raise InvalidData("Rok podaj jako RRRR.") from exc
+        filters.append(Expense.purchase_date.between(start, end))
+    return filters
+
+
+def summarize_expenses(
+    session: Session,
+    group_id: UUID,
+    access: AccessContext,
+    month: str | None,
+    year: str | None,
+) -> ExpensePeriodSummary:
+    membership = require_membership(session, group_id, access)
+    item_category = aliased(Category)
+    statement = (
+        select(
+            Expense.id,
+            Expense.total_minor,
+            Expense.payer_participant_id,
+            Category.name,
+            item_category.name.label("item_category"),
+            ReceiptItem.amount_minor,
+        )
+        .select_from(Expense)
+        .join(Category, Category.id == Expense.category_id)
+        .outerjoin(ReceiptItem, ReceiptItem.expense_id == Expense.id)
+        .outerjoin(item_category, item_category.id == ReceiptItem.category_id)
+        .where(*_expense_filters(group_id, month, year))
+        .order_by(*EXPENSE_ORDER, ReceiptItem.position)
+        .execution_options(yield_per=EXPENSE_PAGE_SIZE)
+    )
+    count = total = paid = 0
+    categories: dict[str, int] = defaultdict(int)
+    with session.execute(statement) as expenses:
+        for _, rows in groupby(expenses, key=lambda row: row.id):
+            item_totals: dict[str, int] = defaultdict(int)
+            for row in rows:
+                if row.item_category is not None:
+                    item_totals[row.item_category] += row.amount_minor
+            count += 1
+            total += row.total_minor
+            if row.payer_participant_id == membership.participant_id:
+                paid += row.total_minor
+            weights = list(item_totals.values())
+            if sum(weights) == 0:
+                categories[row.name] += row.total_minor
+            else:
+                shares = _proportional_shares(row.total_minor, weights)
+                for name, amount in zip(item_totals, shares, strict=True):
+                    categories[name] += amount
+    return ExpensePeriodSummary(
+        count=count,
+        total_minor=total,
+        paid_by_me_minor=paid,
+        category_totals=categories,
+    )
 
 
 def create_expense(
@@ -743,13 +884,10 @@ def _month_bounds(month: str) -> tuple[date, date]:
         start = date(year, month_number, 1)
     except ValueError as exc:
         raise InvalidData("Miesiąc podaj jako RRRR-MM.") from exc
-    if month_number == 12:
-        end = date(year + 1, 1, 1)
-    else:
-        end = date(year, month_number + 1, 1)
-    return start, end
+    return start, date(year, month_number, monthrange(year, month_number)[1])
 
 
+EXPENSE_ORDER = (Expense.purchase_date.desc(), Expense.id.desc())
 EXPENSE_READ_OPTIONS = (
     joinedload(Expense.category),
     selectinload(Expense.receipt_items).joinedload(ReceiptItem.category),
